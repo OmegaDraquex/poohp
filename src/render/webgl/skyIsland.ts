@@ -97,6 +97,38 @@ function makeBiomeTree(theme: BiomePalette, inkMat: THREE.Material, scale = 1): 
     addOutlined(new THREE.SphereGeometry(0.3, 10, 8), leafLight, -0.22, 0.96, 0.13);
     addOutlined(new THREE.SphereGeometry(0.28, 10, 8), leafLight, 0.23, 0.9, -0.1);
     addOutlined(new THREE.SphereGeometry(0.26, 10, 8), leafLight, 0.02, 1.13, 0.02);
+
+    // Plump glossy red orchard apples nestled in Default Meadow trees!
+    if (theme.id === 'default') {
+      const appleMat = new THREE.MeshStandardMaterial({
+        color: '#E03A32',
+        roughness: 0.34,
+        metalness: 0.04,
+      });
+      const stemMat = new THREE.MeshStandardMaterial({ color: '#5A3A22', roughness: 0.9 });
+      const appleLeafMat = new THREE.MeshStandardMaterial({ color: '#9BE456', roughness: 0.6 });
+      const appleGeo = new THREE.SphereGeometry(0.085, 8, 7);
+      const stemGeo = new THREE.CylinderGeometry(0.01, 0.014, 0.055, 5);
+      const aLeafGeo = new THREE.SphereGeometry(0.04, 6, 5);
+
+      const applePositions: ReadonlyArray<readonly [number, number, number]> = [
+        [-0.27, 0.77, 0.27],
+        [0.24, 0.75, 0.26],
+        [-0.03, 0.96, 0.35],
+        [0.31, 0.98, 0.06],
+        [-0.29, 1.07, -0.02],
+      ];
+      for (const [ax, ay, az] of applePositions) {
+        addOutlined(appleGeo, appleMat, ax, ay, az, 1.04, 0.96, 1.04);
+        const st = new THREE.Mesh(stemGeo, stemMat);
+        st.position.set(ax, ay + 0.085, az);
+        const lf = new THREE.Mesh(aLeafGeo, appleLeafMat);
+        lf.position.set(ax + 0.032, ay + 0.09, az + 0.015);
+        lf.scale.set(1.3, 0.45, 0.7);
+        lf.rotation.z = -0.35;
+        g.add(st, lf);
+      }
+    }
   }
 
   g.scale.setScalar(scale);
@@ -478,6 +510,22 @@ export function buildSkyIslandDiorama(
   treeL.position.set(-2.05, -0.08, 0.65);
   group.add(treeL);
   addBlobShadow(group, -2.05, -0.072, 0.65, 0.72, blobShadowMat);
+
+  // Two cute fallen orchard apples resting in the grass under the left Meadow tree!
+  if (theme.id === 'default') {
+    const fallenAppleMat = new THREE.MeshStandardMaterial({ color: '#E03A32', roughness: 0.36 });
+    const fallenGeo = new THREE.SphereGeometry(0.08, 8, 7);
+    for (const [fx, fz] of [[-1.72, 0.98], [-2.26, 1.12]] as const) {
+      const fa = new THREE.Mesh(fallenGeo, fallenAppleMat);
+      fa.position.set(fx, -0.01, fz);
+      fa.scale.set(1.05, 0.95, 1.05);
+      fa.castShadow = true;
+      const faOut = new THREE.Mesh(fallenGeo, inkMat);
+      faOut.position.copy(fa.position);
+      faOut.scale.set(1.2, 1.12, 1.2);
+      group.add(fa, faOut);
+    }
+  }
 
   const lampL = makeGardenLamp(theme);
   lampL.position.set(-1.82, -0.08, 1.72);

@@ -49,10 +49,16 @@ export class FrogSproutMascot {
       color: '#78C6FA',
       roughness: 0.65,
     });
-    const packMat = new THREE.MeshStandardMaterial({
-      color: '#F8C23A', // Warm honey-gold backpack separates cleanly from green/blue scenery
-      roughness: 0.62,
+    const ladybugRedMat = new THREE.MeshStandardMaterial({
+      color: '#E53D35', // Glossy painted-toy ladybug red shell
+      roughness: 0.36,
+      metalness: 0.04,
     });
+    const ladybugSpotMat = new THREE.MeshStandardMaterial({
+      color: '#231F2B',
+      roughness: 0.5,
+    });
+    const strapMat = new THREE.MeshStandardMaterial({ color: '#FFF5E0', roughness: 0.75 });
     const bootMat = new THREE.MeshStandardMaterial({ color: '#333C4D', roughness: 0.72 });
     const blushMat = new THREE.MeshBasicMaterial({ color: '#F6B592' });
     const eyeMat = new THREE.MeshBasicMaterial({ color: '#1E242E' });
@@ -144,30 +150,96 @@ export class FrogSproutMascot {
     this.sproutGroup.add(stem, leafL, leafR);
     this.bodyPivot.add(this.sproutGroup);
 
-    // 4. Cerulean Adventurer Scarf + Bright Honey-Gold Explorer Pack
+    // 4. Cerulean Adventurer Scarf + Big Red Spotted Ladybug Backpack!
     const collar = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.064, 8, 18), scarfMat);
     collar.rotation.x = Math.PI / 2;
     collar.position.set(0, 0.43, 0);
     this.bodyPivot.add(collar);
 
-    this.scarfTail.position.set(0.11, 0.42, 0.24);
-    const tailSeg1 = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.05, 0.22), scarfMat);
-    tailSeg1.position.set(0, -0.02, 0.1);
-    const tailSeg2 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.045, 0.16), scarfAccentMat);
-    tailSeg2.position.set(0.02, -0.06, 0.26);
+    // Tuck scarf tail jauntily to the left side so it complements the big ladybug backpack
+    this.scarfTail.position.set(-0.22, 0.42, 0.14);
+    const tailSeg1 = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.05, 0.2), scarfMat);
+    tailSeg1.position.set(-0.04, -0.02, 0.08);
+    tailSeg1.rotation.y = -0.45;
+    const tailSeg2 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.045, 0.14), scarfAccentMat);
+    tailSeg2.position.set(-0.1, -0.05, 0.21);
+    tailSeg2.rotation.y = -0.55;
     this.scarfTail.add(tailSeg1, tailSeg2);
     this.bodyPivot.add(this.scarfTail);
 
-    const packGeo = new THREE.BoxGeometry(0.28, 0.25, 0.17);
-    const pack = new THREE.Mesh(packGeo, packMat);
-    pack.position.set(0, 0.36, 0.28);
-    pack.castShadow = true;
-    const packOutline = new THREE.Mesh(packGeo, inkMat);
-    packOutline.position.copy(pack.position);
-    packOutline.scale.set(1.15, 1.15, 1.18);
-    const packFlap = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.08, 0.18), scarfMat);
-    packFlap.position.set(0, 0.46, 0.28);
-    this.bodyPivot.add(pack, packOutline, packFlap);
+    // Big Plump Red Ladybug Shell Backpack
+    const ladybugPack = new THREE.Group();
+    ladybugPack.position.set(0, 0.38, 0.27);
+    this.bodyPivot.add(ladybugPack);
+
+    const shellGeo = new THREE.SphereGeometry(0.24, 14, 12);
+    const shell = new THREE.Mesh(shellGeo, ladybugRedMat);
+    shell.scale.set(1.16, 1.22, 0.86);
+    shell.castShadow = true;
+    shell.receiveShadow = true;
+    ladybugPack.add(shell);
+
+    const shellOutline = new THREE.Mesh(shellGeo, inkMat);
+    shellOutline.scale.set(1.16 * 1.13, 1.22 * 1.13, 0.86 * 1.15);
+    ladybugPack.add(shellOutline);
+
+    // Dark center wing seam bisecting the ladybug shell vertically
+    const seam = new THREE.Mesh(
+      new THREE.TorusGeometry(0.235, 0.017, 6, 14, Math.PI * 0.94),
+      ladybugSpotMat,
+    );
+    seam.rotation.y = Math.PI / 2;
+    seam.rotation.z = -Math.PI * 0.47;
+    seam.scale.set(0.88, 1.24, 1.0);
+    seam.position.set(0, 0, 0.01);
+    ladybugPack.add(seam);
+
+    // 6 glossy dark polka-dot spots (3 per wing) hugging the curved shell
+    const spotGeo = new THREE.SphereGeometry(0.052, 8, 6);
+    const spots: ReadonlyArray<readonly [number, number, number, number]> = [
+      [-0.12, 0.12, 0.145, 0.95],
+      [0.12, 0.12, 0.145, 0.95],
+      [-0.17, -0.02, 0.145, 1.1],
+      [0.17, -0.02, 0.145, 1.1],
+      [-0.1, -0.14, 0.135, 0.85],
+      [0.1, -0.14, 0.135, 0.85],
+    ];
+    for (const [sx, sy, sz, ss] of spots) {
+      const sp = new THREE.Mesh(spotGeo, ladybugSpotMat);
+      sp.position.set(sx, sy, sz);
+      sp.scale.set(ss, ss, 0.45);
+      ladybugPack.add(sp);
+    }
+
+    // Cute dark ladybug head cap + two tiny antennae peeking over top of the backpack
+    const bugHeadGeo = new THREE.SphereGeometry(0.115, 10, 8);
+    const bugHead = new THREE.Mesh(bugHeadGeo, ladybugSpotMat);
+    bugHead.position.set(0, 0.25, -0.01);
+    bugHead.scale.set(1.15, 0.82, 0.95);
+    bugHead.castShadow = true;
+    ladybugPack.add(bugHead);
+
+    const antStemGeo = new THREE.CylinderGeometry(0.012, 0.015, 0.1, 5);
+    const antTipGeo = new THREE.SphereGeometry(0.024, 6, 6);
+    for (const side of [-1, 1] as const) {
+      const ant = new THREE.Mesh(antStemGeo, ladybugSpotMat);
+      ant.position.set(side * 0.065, 0.34, 0.01);
+      ant.rotation.z = -side * 0.42;
+      ant.rotation.x = 0.25;
+      const tip = new THREE.Mesh(antTipGeo, ladybugSpotMat);
+      tip.position.set(side * 0.09, 0.39, 0.025);
+      ladybugPack.add(ant, tip);
+    }
+
+    // Cream backpack shoulder straps hugging the frog's shoulders
+    const strapGeo = new THREE.TorusGeometry(0.24, 0.026, 6, 14, Math.PI * 0.95);
+    for (const side of [-1, 1] as const) {
+      const strap = new THREE.Mesh(strapGeo, strapMat);
+      strap.position.set(side * 0.16, 0.36, 0.04);
+      strap.rotation.y = Math.PI / 2;
+      strap.rotation.z = -Math.PI * 0.48;
+      this.bodyPivot.add(strap);
+    }
 
     // 5. Articulated Arms & Boots
     const armGeo = new THREE.SphereGeometry(0.095, 10, 8);
