@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Poohp</string>
+    <string name="title_activity_main">Poohp</string>
+    <string name="package_name">com.ajbianchi.poohp</string>
+    <string name="custom_url_scheme">com.ajbianchi.poohp</string>
+</resources>

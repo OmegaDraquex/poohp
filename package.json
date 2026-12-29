@@ -1,0 +1,35 @@
+{
+  "name": "poohp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Poohp — Stepped-Block Climbing Puzzle Game (Matte Ceramic Diorama PWA + Android)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check-ip": "tsx scripts/check-ip-terms.ts",
+    "validate-levels": "tsx scripts/validate-levels.ts",
+    "ci": "npm run check-ip && npm test && npm run validate-levels && npm run build"
+  },
+  "dependencies": {
+    "@capacitor/app": "^8.0.0",
+    "@capacitor/core": "^8.3.2",
+    "@capacitor/haptics": "^8.0.0",
+    "@capacitor/preferences": "^8.0.0",
+    "three": "^0.175.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^8.3.2",
+    "@capacitor/cli": "^8.3.2",
+    "@types/node": "^22.14.0",
+    "@types/three": "^0.175.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.4",
+    "vite-plugin-pwa": "^0.21.2",
+    "vitest": "^3.1.1"
+  }
+}
