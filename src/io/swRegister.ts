@@ -3,6 +3,8 @@
 
 import { Capacitor } from '@capacitor/core';
 
+declare const __SW_VERSION__: string;
+
 export function registerPwaServiceWorker(): void {
   if (Capacitor.isNativePlatform()) return;
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
@@ -15,8 +17,9 @@ export function registerPwaServiceWorker(): void {
   });
 
   window.addEventListener('load', () => {
+    const swUrl = `./sw.js?v=${typeof __SW_VERSION__ !== 'undefined' ? __SW_VERSION__ : '1'}`;
     navigator.serviceWorker
-      .register('./sw.js', { scope: './', updateViaCache: 'none' })
+      .register(swUrl, { scope: './', updateViaCache: 'none' })
       .then((reg) => {
         void reg.update().catch(() => {});
       })

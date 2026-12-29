@@ -5,6 +5,9 @@ const base = process.env.BASE_PATH || './';
 
 export default defineConfig({
   base,
+  define: {
+    __SW_VERSION__: JSON.stringify(Date.now().toString(36)),
+  },
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
