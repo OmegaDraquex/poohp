@@ -35,11 +35,11 @@ function addBlobShadow(
   parent.add(m);
 }
 
-function makeBiomeTree(theme: BiomePalette, inkMat: THREE.Material, scale = 1): THREE.Group {
+function makeBiomeTree(theme: BiomePalette, inkMat: THREE.Material, scale = 1, castShadows = true): THREE.Group {
   const g = new THREE.Group();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: theme.treeTrunk, roughness: 0.9 });
-  const leafDark = new THREE.MeshStandardMaterial({ color: theme.treeLeafDark, roughness: 0.85 });
-  const leafLight = new THREE.MeshStandardMaterial({ color: theme.treeLeafLight, roughness: 0.8 });
+  const trunkMat = new THREE.MeshLambertMaterial({ color: theme.treeTrunk });
+  const leafDark = new THREE.MeshLambertMaterial({ color: theme.treeLeafDark });
+  const leafLight = new THREE.MeshLambertMaterial({ color: theme.treeLeafLight });
 
   const addOutlined = (
     geo: THREE.BufferGeometry,
@@ -52,13 +52,14 @@ function makeBiomeTree(theme: BiomePalette, inkMat: THREE.Material, scale = 1): 
     sz = 1,
     rx = 0,
     rz = 0,
+    cast = castShadows,
   ) => {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(px, py, pz);
     m.scale.set(sx, sy, sz);
     m.rotation.set(rx, 0, rz);
-    m.castShadow = true;
-    m.receiveShadow = true;
+    m.castShadow = cast;
+    m.receiveShadow = false;
     g.add(m);
 
     const out = new THREE.Mesh(geo, inkMat);
@@ -78,13 +79,13 @@ function makeBiomeTree(theme: BiomePalette, inkMat: THREE.Material, scale = 1): 
       const frond = new THREE.Mesh(frondGeo, i % 2 === 0 ? leafLight : leafDark);
       frond.position.set(-0.16 + Math.cos(ang) * 0.26, 1.05, Math.sin(ang) * 0.26);
       frond.rotation.set(Math.sin(ang) * 1.15, 0, -Math.cos(ang) * 1.15);
-      frond.castShadow = true;
+      frond.castShadow = castShadows;
       g.add(frond);
     }
   } else if (theme.treeStyle === 'pine') {
     // Frosted alpine pine tree for Winter biome
     addOutlined(new THREE.CylinderGeometry(0.09, 0.13, 0.36, 7), trunkMat, 0, 0.18, 0);
-    const snowMat = new THREE.MeshStandardMaterial({ color: '#F2F8FD', roughness: 0.85 });
+    const snowMat = new THREE.MeshLambertMaterial({ color: '#F2F8FD' });
     addOutlined(new THREE.ConeGeometry(0.46, 0.58, 8), leafDark, 0, 0.58, 0);
     addOutlined(new THREE.ConeGeometry(0.36, 0.50, 8), leafLight, 0, 0.92, 0);
     addOutlined(new THREE.ConeGeometry(0.24, 0.36, 8), snowMat, 0, 1.22, 0);
@@ -100,14 +101,10 @@ function makeBiomeTree(theme: BiomePalette, inkMat: THREE.Material, scale = 1): 
 
     // Plump glossy red orchard apples nestled in Default Meadow trees!
     if (theme.id === 'default') {
-      const appleMat = new THREE.MeshStandardMaterial({
-        color: '#E03A32',
-        roughness: 0.34,
-        metalness: 0.04,
-      });
-      const stemMat = new THREE.MeshStandardMaterial({ color: '#5A3A22', roughness: 0.9 });
-      const appleLeafMat = new THREE.MeshStandardMaterial({ color: '#9BE456', roughness: 0.6 });
-      const appleGeo = new THREE.SphereGeometry(0.085, 8, 7);
+      const appleMat = new THREE.MeshLambertMaterial({ color: '#E03A32' });
+      const stemMat = new THREE.MeshLambertMaterial({ color: '#5A3A22' });
+      const appleLeafMat = new THREE.MeshLambertMaterial({ color: '#9BE456' });
+      const appleGeo = new THREE.SphereGeometry(0.085, 7, 6);
       const stemGeo = new THREE.CylinderGeometry(0.01, 0.014, 0.055, 5);
       const aLeafGeo = new THREE.SphereGeometry(0.04, 6, 5);
 
@@ -119,7 +116,7 @@ function makeBiomeTree(theme: BiomePalette, inkMat: THREE.Material, scale = 1): 
         [-0.29, 1.07, -0.02],
       ];
       for (const [ax, ay, az] of applePositions) {
-        addOutlined(appleGeo, appleMat, ax, ay, az, 1.04, 0.96, 1.04);
+        addOutlined(appleGeo, appleMat, ax, ay, az, 1.04, 0.96, 1.04, 0, 0, false);
         const st = new THREE.Mesh(stemGeo, stemMat);
         st.position.set(ax, ay + 0.085, az);
         const lf = new THREE.Mesh(aLeafGeo, appleLeafMat);
@@ -138,13 +135,11 @@ function makeBiomeTree(theme: BiomePalette, inkMat: THREE.Material, scale = 1): 
 function makeBushOrProp(theme: BiomePalette, scale = 1): THREE.Group {
   const g = new THREE.Group();
   if (theme.id === 'halloween') {
-    // Cute mini carved pumpkin cluster
-    const pMat = new THREE.MeshStandardMaterial({ color: '#E88332', roughness: 0.72 });
-    const stemMat = new THREE.MeshStandardMaterial({ color: '#587842', roughness: 0.85 });
+    const pMat = new THREE.MeshLambertMaterial({ color: '#E88332' });
+    const stemMat = new THREE.MeshLambertMaterial({ color: '#587842' });
     const p1 = new THREE.Mesh(new THREE.SphereGeometry(0.18, 9, 8), pMat);
     p1.position.set(0, 0.13, 0);
     p1.scale.set(1.15, 0.85, 1.15);
-    p1.castShadow = true;
     const st = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.03, 0.08, 5), stemMat);
     st.position.set(0, 0.28, 0);
     const p2 = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 7), pMat);
@@ -152,9 +147,8 @@ function makeBushOrProp(theme: BiomePalette, scale = 1): THREE.Group {
     p2.scale.set(1.1, 0.85, 1.1);
     g.add(p1, st, p2);
   } else if (theme.id === 'beach') {
-    // Cute coastal coral rock & shell tuft
-    const rockMat = new THREE.MeshStandardMaterial({ color: '#C9BFA9', roughness: 0.88 });
-    const shellMat = new THREE.MeshStandardMaterial({ color: '#F5C4A8', roughness: 0.6 });
+    const rockMat = new THREE.MeshLambertMaterial({ color: '#C9BFA9' });
+    const shellMat = new THREE.MeshLambertMaterial({ color: '#F5C4A8' });
     const r = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2, 0), rockMat);
     r.position.set(0, 0.1, 0);
     r.scale.set(1.2, 0.7, 1.0);
@@ -163,11 +157,10 @@ function makeBushOrProp(theme: BiomePalette, scale = 1): THREE.Group {
     sh.scale.set(1.2, 0.55, 1.0);
     g.add(r, sh);
   } else {
-    const m1 = new THREE.MeshStandardMaterial({ color: theme.treeLeafDark, roughness: 0.85 });
-    const m2 = new THREE.MeshStandardMaterial({ color: theme.treeLeafLight, roughness: 0.8 });
+    const m1 = new THREE.MeshLambertMaterial({ color: theme.treeLeafDark });
+    const m2 = new THREE.MeshLambertMaterial({ color: theme.treeLeafLight });
     const s1 = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), m1);
     s1.position.set(0, 0.14, 0);
-    s1.castShadow = true;
     const s2 = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), m2);
     s2.position.set(0.15, 0.12, 0.07);
     const s3 = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), m2);
@@ -180,8 +173,8 @@ function makeBushOrProp(theme: BiomePalette, scale = 1): THREE.Group {
 
 function makeArchedBridge(theme: BiomePalette, inkMat: THREE.Material): THREE.Group {
   const g = new THREE.Group();
-  const woodMat = new THREE.MeshStandardMaterial({ color: theme.bridgeWood, roughness: 0.84 });
-  const postMat = new THREE.MeshStandardMaterial({ color: theme.bridgeTrim, roughness: 0.88 });
+  const woodMat = new THREE.MeshLambertMaterial({ color: theme.bridgeWood });
+  const postMat = new THREE.MeshLambertMaterial({ color: theme.bridgeTrim });
 
   const plankGeo = new THREE.BoxGeometry(0.22, 0.08, 0.92);
   for (let i = -3; i <= 3; i++) {
@@ -189,8 +182,6 @@ function makeArchedBridge(theme: BiomePalette, inkMat: THREE.Material): THREE.Gr
     const plank = new THREE.Mesh(plankGeo, woodMat);
     plank.position.set(i * 0.24, (1 - t * t) * 0.22 + 0.04, 0);
     plank.rotation.z = -t * 0.25;
-    plank.castShadow = true;
-    plank.receiveShadow = true;
     g.add(plank);
   }
 
@@ -201,12 +192,10 @@ function makeArchedBridge(theme: BiomePalette, inkMat: THREE.Material): THREE.Gr
       const py = px === 0 ? 0.37 : 0.2;
       const post = new THREE.Mesh(postGeo, postMat);
       post.position.set(px, py, sz);
-      post.castShadow = true;
       g.add(post);
     }
     const rail = new THREE.Mesh(railGeo, postMat);
     rail.position.set(0, 0.43, sz);
-    rail.castShadow = true;
     const railOut = new THREE.Mesh(railGeo, inkMat);
     railOut.position.copy(rail.position);
     railOut.scale.set(1.03, 1.35, 1.35);
@@ -217,11 +206,10 @@ function makeArchedBridge(theme: BiomePalette, inkMat: THREE.Material): THREE.Gr
 
 function makeGardenLamp(theme: BiomePalette): THREE.Group {
   const g = new THREE.Group();
-  const iron = new THREE.MeshStandardMaterial({ color: '#39404F', roughness: 0.75 });
+  const iron = new THREE.MeshLambertMaterial({ color: '#39404F' });
   const glow = new THREE.MeshBasicMaterial({ color: theme.goalLightColor });
   const post = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.048, 0.72, 6), iron);
   post.position.y = 0.36;
-  post.castShadow = true;
   const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.075, 0.16, 6), glow);
   lamp.position.y = 0.78;
   const cap = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.09, 6), iron);
@@ -257,9 +245,9 @@ function makePuffyCloud(theme: BiomePalette, scale = 1, opacity = 1): THREE.Grou
 
 function makeMiniSkyIslet(theme: BiomePalette, waterfallTex: THREE.CanvasTexture, inkMat: THREE.Material): THREE.Group {
   const g = new THREE.Group();
-  const grass = new THREE.MeshStandardMaterial({ color: theme.turfTop, roughness: 0.9 });
-  const earth = new THREE.MeshStandardMaterial({ color: theme.earthUpper, roughness: 0.92 });
-  const rock = new THREE.MeshStandardMaterial({ color: theme.earthLower, roughness: 0.95 });
+  const grass = new THREE.MeshLambertMaterial({ color: theme.turfTop });
+  const earth = new THREE.MeshLambertMaterial({ color: theme.earthUpper });
+  const rock = new THREE.MeshLambertMaterial({ color: theme.earthLower });
 
   const top = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.44, 0.34, 9), grass);
   top.position.y = 0.17;
@@ -271,7 +259,7 @@ function makeMiniSkyIslet(theme: BiomePalette, waterfallTex: THREE.CanvasTexture
   tip.position.set(0.18, -1.95, 0.1);
   g.add(top, cliff, tip);
 
-  const tree = makeBiomeTree(theme, inkMat, 0.88);
+  const tree = makeBiomeTree(theme, inkMat, 0.88, false);
   tree.position.set(-0.42, 0.33, -0.1);
   g.add(tree);
 
@@ -356,7 +344,7 @@ export function buildSkyIslandDiorama(
   const paverTex = createCourtyardPaverTexture(theme);
   paverTex.repeat.set(levelWidth, FLOOR_MAX_Z);
   const floorGeo = new THREE.BoxGeometry(levelWidth, 0.34, FLOOR_MAX_Z);
-  const floorMat = new THREE.MeshStandardMaterial({ map: paverTex, roughness: 0.88, metalness: 0.02 });
+  const floorMat = new THREE.MeshLambertMaterial({ map: paverTex });
   const floorMesh = new THREE.Mesh(floorGeo, floorMat);
   floorMesh.position.set(cx, -0.17, FLOOR_MAX_Z / 2);
   floorMesh.receiveShadow = true;
@@ -369,11 +357,11 @@ export function buildSkyIslandDiorama(
   const earthTex = createOrganicTerrainTexture(theme.earthUpper, 39);
   earthTex.repeat.set(3, 2);
   const earthDarkTex = createOrganicTerrainTexture(theme.earthLower, 71);
-  const turfTopMat = new THREE.MeshStandardMaterial({ map: turfTex, roughness: 0.92, metalness: 0 });
-  const turfLipMat = new THREE.MeshStandardMaterial({ color: theme.turfLip, roughness: 0.9 });
-  const earthMat = new THREE.MeshStandardMaterial({ map: earthTex, roughness: 0.94 });
-  const earthDarkMat = new THREE.MeshStandardMaterial({ map: earthDarkTex, roughness: 0.96 });
-  const rockMat = new THREE.MeshStandardMaterial({ color: theme.rockColor, roughness: 0.9 });
+  const turfTopMat = new THREE.MeshLambertMaterial({ map: turfTex });
+  const turfLipMat = new THREE.MeshLambertMaterial({ color: theme.turfLip });
+  const earthMat = new THREE.MeshLambertMaterial({ map: earthTex });
+  const earthDarkMat = new THREE.MeshLambertMaterial({ map: earthDarkTex });
+  const rockMat = new THREE.MeshLambertMaterial({ color: theme.rockColor });
   disposables.push(turfTex, earthTex, earthDarkTex, turfTopMat, turfLipMat, earthMat, earthDarkMat, rockMat);
 
   const islandW = levelWidth + 5.2;
@@ -442,14 +430,12 @@ export function buildSkyIslandDiorama(
     side: THREE.DoubleSide,
     depthWrite: false,
   });
-  const waterMat = new THREE.MeshStandardMaterial({
+  const waterMat = new THREE.MeshLambertMaterial({
     color: theme.waterColor,
-    roughness: 0.25,
-    metalness: 0.05,
     transparent: true,
     opacity: 0.9,
   });
-  const bankMat = new THREE.MeshStandardMaterial({ color: theme.earthUpper, roughness: 0.92 });
+  const bankMat = new THREE.MeshLambertMaterial({ color: theme.earthUpper });
   disposables.push(waterfallTex, wfMat, waterMat, bankMat);
 
   const mistPuffs: Array<{ mesh: THREE.Mesh; baseY: number; phase: number }> = [];
@@ -513,13 +499,12 @@ export function buildSkyIslandDiorama(
 
   // Two cute fallen orchard apples resting in the grass under the left Meadow tree!
   if (theme.id === 'default') {
-    const fallenAppleMat = new THREE.MeshStandardMaterial({ color: '#E03A32', roughness: 0.36 });
-    const fallenGeo = new THREE.SphereGeometry(0.08, 8, 7);
+    const fallenAppleMat = new THREE.MeshLambertMaterial({ color: '#E03A32' });
+    const fallenGeo = new THREE.SphereGeometry(0.08, 7, 6);
     for (const [fx, fz] of [[-1.72, 0.98], [-2.26, 1.12]] as const) {
       const fa = new THREE.Mesh(fallenGeo, fallenAppleMat);
       fa.position.set(fx, -0.01, fz);
       fa.scale.set(1.05, 0.95, 1.05);
-      fa.castShadow = true;
       const faOut = new THREE.Mesh(fallenGeo, inkMat);
       faOut.position.copy(fa.position);
       faOut.scale.set(1.2, 1.12, 1.2);
@@ -532,7 +517,7 @@ export function buildSkyIslandDiorama(
   group.add(lampL);
 
   // RIGHT SIDE: Weathered stepping stones across brook + shorter asymmetric tree + sculpted rockery & props!
-  const stepStoneMat = new THREE.MeshStandardMaterial({ color: theme.paverMain, roughness: 0.88 });
+  const stepStoneMat = new THREE.MeshLambertMaterial({ color: theme.paverMain });
   for (let s = 0; s < 3; s++) {
     const st = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 0.08, 7), stepStoneMat);
     st.position.set(levelWidth + 0.65 + s * 0.36, -0.08, FLOOR_MAX_Z * 0.42 + (s === 1 ? 0.1 : -0.04));

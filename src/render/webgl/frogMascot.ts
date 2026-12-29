@@ -28,38 +28,15 @@ export class FrogSproutMascot {
   private currentRotY = Math.PI;
 
   constructor() {
-    const celadonMat = new THREE.MeshStandardMaterial({
-      color: '#88E2AA',
-      roughness: 0.58,
-      metalness: 0.02,
-    });
-    const bellyMat = new THREE.MeshStandardMaterial({
-      color: '#FFFDF5',
-      roughness: 0.65,
-    });
-    const leafMat = new THREE.MeshStandardMaterial({
-      color: '#B2EE56', // Bright sunny-lime sprout pops against dark/muted trees & sky
-      roughness: 0.62,
-    });
-    const scarfMat = new THREE.MeshStandardMaterial({
-      color: MASCOT_SCARF_COLOR,
-      roughness: 0.65,
-    });
-    const scarfAccentMat = new THREE.MeshStandardMaterial({
-      color: '#78C6FA',
-      roughness: 0.65,
-    });
-    const ladybugRedMat = new THREE.MeshStandardMaterial({
-      color: '#E53D35', // Glossy painted-toy ladybug red shell
-      roughness: 0.36,
-      metalness: 0.04,
-    });
-    const ladybugSpotMat = new THREE.MeshStandardMaterial({
-      color: '#231F2B',
-      roughness: 0.5,
-    });
-    const strapMat = new THREE.MeshStandardMaterial({ color: '#FFF5E0', roughness: 0.75 });
-    const bootMat = new THREE.MeshStandardMaterial({ color: '#333C4D', roughness: 0.72 });
+    const celadonMat = new THREE.MeshLambertMaterial({ color: '#88E2AA' });
+    const bellyMat = new THREE.MeshLambertMaterial({ color: '#FFFDF5' });
+    const leafMat = new THREE.MeshLambertMaterial({ color: '#B2EE56' });
+    const scarfMat = new THREE.MeshLambertMaterial({ color: MASCOT_SCARF_COLOR });
+    const scarfAccentMat = new THREE.MeshLambertMaterial({ color: '#78C6FA' });
+    const ladybugRedMat = new THREE.MeshLambertMaterial({ color: '#E53D35' });
+    const ladybugSpotMat = new THREE.MeshLambertMaterial({ color: '#231F2B' });
+    const strapMat = new THREE.MeshLambertMaterial({ color: '#FFF5E0' });
+    const bootMat = new THREE.MeshLambertMaterial({ color: '#333C4D' });
     const blushMat = new THREE.MeshBasicMaterial({ color: '#F6B592' });
     const eyeMat = new THREE.MeshBasicMaterial({ color: '#1E242E' });
     const sparkleMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF' });

@@ -12,7 +12,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: null, // Explicitly registered in src/io/swRegister.ts ONLY when !Capacitor.isNativePlatform()
-      includeAssets: ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png', '.nojekyll'],
+      includeAssets: ['.nojekyll'],
       manifest: false, // Served from public/manifest.json with relative ./ paths
       workbox: {
         // Precache immutable hashed JS/CSS & icons; handle HTML navigation Network-First so deploys show immediately!

@@ -44,17 +44,13 @@ export function buildGroundedGoalPedestal(theme: BiomeId, lightHex: string): Goa
   const disposables: Array<{ dispose(): void }> = [];
 
   const inkMat = new THREE.MeshBasicMaterial({ color: OUTLINE_COLOR, side: THREE.BackSide });
-  const stoneMat = new THREE.MeshStandardMaterial({
+  const stoneMat = new THREE.MeshLambertMaterial({
     color: theme === 'winter' ? '#DCE8F2' : theme === 'halloween' ? '#8A8496' : '#EFE3CE',
-    roughness: 0.82,
-    metalness: 0.02,
   });
-  const goldMat = new THREE.MeshStandardMaterial({
+  const goldMat = new THREE.MeshLambertMaterial({
     color: '#F7C644',
     emissive: '#E09A1F',
-    emissiveIntensity: 0.32,
-    roughness: 0.42,
-    metalness: 0.15,
+    emissiveIntensity: 0.35,
   });
   const glowCoreMat = new THREE.MeshBasicMaterial({ color: '#FFF4C2' });
   disposables.push(inkMat, stoneMat, goldMat, glowCoreMat);
@@ -66,9 +62,8 @@ export function buildGroundedGoalPedestal(theme: BiomeId, lightHex: string): Goa
 
   // Subtle stepped ring collar
   const collarGeo = new THREE.CylinderGeometry(0.24, 0.28, 0.06, 10);
-  const collarMat = new THREE.MeshStandardMaterial({
+  const collarMat = new THREE.MeshLambertMaterial({
     color: theme === 'beach' ? '#4EBAD0' : theme === 'cherry' ? '#E395B4' : theme === 'halloween' ? '#7D5C82' : '#3588D4',
-    roughness: 0.68,
   });
   addOutlined(root, collarGeo, collarMat, inkMat, [0, 0.14, 0], [1, 1, 1], 1.08);
   disposables.push(collarGeo, collarMat);
@@ -80,7 +75,7 @@ export function buildGroundedGoalPedestal(theme: BiomeId, lightHex: string): Goa
   if (theme === 'beach') {
     // Glowing Golden Pearl inside a scalloped porcelain shell
     const shellGeo = new THREE.SphereGeometry(0.22, 10, 8, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55);
-    const shellMat = new THREE.MeshStandardMaterial({ color: '#F5C4A8', roughness: 0.6 });
+    const shellMat = new THREE.MeshLambertMaterial({ color: '#F5C4A8' });
     addOutlined(animTopper, shellGeo, shellMat, inkMat, [0, 0.16, 0], [1.15, 0.9, 1.0]);
     const pearlGeo = new THREE.SphereGeometry(0.14, 12, 10);
     addOutlined(animTopper, pearlGeo, glowCoreMat, inkMat, [0, 0.19, 0]);
@@ -107,15 +102,14 @@ export function buildGroundedGoalPedestal(theme: BiomeId, lightHex: string): Goa
   } else if (theme === 'halloween') {
     // Cute Smiling Glowing Gourd-Lantern seated solidly on cobblestone plinth
     const gourdGeo = new THREE.SphereGeometry(0.22, 12, 10);
-    const gourdMat = new THREE.MeshStandardMaterial({
+    const gourdMat = new THREE.MeshLambertMaterial({
       color: '#F28B30',
       emissive: '#E06818',
       emissiveIntensity: 0.4,
-      roughness: 0.65,
     });
     addOutlined(animTopper, gourdGeo, gourdMat, inkMat, [0, 0.18, 0], [1.12, 0.92, 1.12]);
     const stemGeo = new THREE.CylinderGeometry(0.03, 0.045, 0.12, 6);
-    const stemMat = new THREE.MeshStandardMaterial({ color: '#5D7D44', roughness: 0.8 });
+    const stemMat = new THREE.MeshLambertMaterial({ color: '#5D7D44' });
     addOutlined(animTopper, stemGeo, stemMat, inkMat, [0, 0.39, 0]);
     // Cute glowing eyes on front face
     const eyeGeo = new THREE.SphereGeometry(0.038, 6, 6);

@@ -56,11 +56,11 @@ export class ThreeDioramaRenderer implements IRenderer {
   private groupVisuals: GroupVisual[] = [];
   private switchVisuals = new Map<string, SwitchVisual>();
 
-  private frontMats: THREE.MeshStandardMaterial[] = [];
-  private sideMats: THREE.MeshStandardMaterial[] = [];
+  private frontMats: THREE.MeshLambertMaterial[] = [];
+  private sideMats: THREE.MeshLambertMaterial[] = [];
   private inkMat: THREE.MeshBasicMaterial | null = null;
   private grabRimMat: THREE.MeshBasicMaterial | null = null;
-  private backFrameMat: THREE.MeshStandardMaterial | null = null;
+  private backFrameMat: THREE.MeshLambertMaterial | null = null;
   private wallAoTex: THREE.CanvasTexture | null = null;
   private topTexTemplates: Record<'sage' | 'butter' | 'sand', THREE.CanvasTexture | null> = {
     sage: null,
@@ -107,11 +107,11 @@ export class ThreeDioramaRenderer implements IRenderer {
       powerPreference: 'high-performance',
       alpha: false,
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    // Soft grounded directional cast shadows (tight 1024x1024 frustum — mobile-friendly < 1.2 ms)
+    // Fast grounded directional cast shadows (lean 512x512 PCFShadowMap + Lambert shaders)
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
@@ -126,16 +126,16 @@ export class ThreeDioramaRenderer implements IRenderer {
 
     this.sunLight.position.set(9, 16, 12);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 1024;
-    this.sunLight.shadow.mapSize.height = 1024;
+    this.sunLight.shadow.mapSize.width = 512;
+    this.sunLight.shadow.mapSize.height = 512;
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 42;
     this.sunLight.shadow.camera.left = -8.5;
     this.sunLight.shadow.camera.right = 8.5;
     this.sunLight.shadow.camera.top = 8.5;
     this.sunLight.shadow.camera.bottom = -8.5;
-    this.sunLight.shadow.bias = -0.0008;
-    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.bias = -0.0012;
+    this.sunLight.shadow.normalBias = 0.04;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -167,20 +167,16 @@ export class ThreeDioramaRenderer implements IRenderer {
     this.frontMats = [];
     this.sideMats = [];
 
-    // Tactile matte-glazed ceramic clay (soft specular bevel sheen, ZERO metal rivets!)
+    // Fast matte-glazed ceramic clay (MeshLambertMaterial compiles in <15ms on mobile GPUs!)
     for (let slot = 0; slot < 7; slot++) {
       this.frontMats.push(
-        new THREE.MeshStandardMaterial({
+        new THREE.MeshLambertMaterial({
           map: createFrontGlazeTexture(slot),
-          roughness: 0.74,
-          metalness: 0.02,
         }),
       );
       this.sideMats.push(
-        new THREE.MeshStandardMaterial({
+        new THREE.MeshLambertMaterial({
           map: createSideAoTexture(slot),
-          roughness: 0.8,
-          metalness: 0.02,
         }),
       );
     }
@@ -201,10 +197,8 @@ export class ThreeDioramaRenderer implements IRenderer {
     });
 
     this.backFrameMat?.dispose();
-    this.backFrameMat = new THREE.MeshStandardMaterial({
+    this.backFrameMat = new THREE.MeshLambertMaterial({
       color: '#D9CEBD',
-      roughness: 0.88,
-      metalness: 0.02,
     });
 
     this.wallAoTex?.dispose();
@@ -324,7 +318,7 @@ export class ThreeDioramaRenderer implements IRenderer {
       for (const [cx, cy] of built.topCells) {
         const tex = baseTex.clone();
         tex.needsUpdate = true;
-        const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.78, metalness: 0.02 });
+        const mat = new THREE.MeshLambertMaterial({ map: tex });
         const mesh = new THREE.Mesh(topGeo, mat);
         mesh.receiveShadow = true;
         this.levelRoot.add(mesh);
@@ -347,9 +341,9 @@ export class ThreeDioramaRenderer implements IRenderer {
     this.levelRoot.add(this.goalPedestal.root);
 
     // 6. Counterweight Levers
-    const padMat = new THREE.MeshStandardMaterial({ color: '#F4BC38', roughness: 0.6 });
-    const ringMat = new THREE.MeshStandardMaterial({ color: '#39404F', roughness: 0.75 });
-    const knobMat = new THREE.MeshStandardMaterial({ color: '#2C7EC9', roughness: 0.55 });
+    const padMat = new THREE.MeshLambertMaterial({ color: '#F4BC38' });
+    const ringMat = new THREE.MeshLambertMaterial({ color: '#39404F' });
+    const knobMat = new THREE.MeshLambertMaterial({ color: '#2C7EC9' });
     for (const sw of level.switches) {
       const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.1, 12), padMat);
       pad.castShadow = true;
