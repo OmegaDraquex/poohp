@@ -1,6 +1,6 @@
 // Minimal emergency fallback stub behind IRenderer (if WebGL is ever unavailable).
 
-import { PALETTE_CORE, SUB, WALL_COLOR } from '../../core/constants.ts';
+import { PALETTE_CORE, SUB } from '../../core/constants.ts';
 import type { GameState, LevelData } from '../../core/types.ts';
 import type { IRenderer, RenderFrameMeta } from '../renderer.ts';
 
@@ -42,7 +42,7 @@ export class Canvas2dFallbackRenderer implements IRenderer {
   render(state: GameState, _meta: RenderFrameMeta): void {
     const ctx = this.ctx;
     if (!ctx) return;
-    ctx.fillStyle = WALL_COLOR;
+    ctx.fillStyle = '#CBEAF8';
     ctx.fillRect(0, 0, this.width, this.height);
 
     const tile = Math.min(
@@ -53,7 +53,7 @@ export class Canvas2dFallbackRenderer implements IRenderer {
     const oy = (this.height + state.height * tile) / 2;
 
     for (const g of state.groups) {
-      const color = g.fixed ? '#556070' : PALETTE_CORE[g.colorIndex % PALETTE_CORE.length]!;
+      const color = g.fixed ? '#6E7A8A' : PALETTE_CORE[g.colorIndex % PALETTE_CORE.length]!;
       ctx.fillStyle = color;
       for (const [cx, cy] of g.cells) {
         const px = ox + cx * tile - g.depth * 4;
@@ -62,10 +62,9 @@ export class Canvas2dFallbackRenderer implements IRenderer {
       }
     }
 
-    // Player marker
     const px = ox + (state.px / SUB) * tile;
     const py = oy - (state.py / SUB) * tile;
-    ctx.fillStyle = '#FFF8EB';
+    ctx.fillStyle = '#78D49E';
     ctx.beginPath();
     ctx.arc(px, py - tile * 0.4, tile * 0.28, 0, Math.PI * 2);
     ctx.fill();

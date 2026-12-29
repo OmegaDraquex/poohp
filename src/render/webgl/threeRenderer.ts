@@ -1,111 +1,94 @@
-// Minimalist Three.js InstancedMesh Renderer (Matte Ceramic / Terracotta Diorama)
-// Budget: InstancedMesh chamfered columns, 1 dir + 1 hemi light, ZERO EffectComposer, ZERO dynamic shadow maps.
+// Cozy Storybook Floating Sky-Garden Island Three.js Renderer
+// Seamless merged ink-outlined polyominoes, open sunlit sky behind empty cells,
+// sunlit checkered walkable top ledges, Frog/Sprout mascot, glowing lantern + fireflies,
+// single-draw-call particle pool, permanent +12° 3/4 diorama camera (-14° / +12° / +28° Peek).
+// Strictly zero EffectComposer, zero dynamic shadow maps.
 
 import * as THREE from 'three';
 import {
-  CAMERA_EL_DEG,
-  CAMERA_FOV_DEG,
-  FLOOR_MAX_Z,
-  GRAB_OUTLINE_COLOR,
   LANTERN_GLOW_COLOR,
-  MASCOT_BODY_COLOR,
   MASCOT_INK_COLOR,
-  MASCOT_SCARF_COLOR,
   PEEK_EASE_MS,
-  PEEK_YAW_DEG,
   SUB,
-  WALL_COLOR,
 } from '../../core/constants.ts';
-import type { GameState, LevelData } from '../../core/types.ts';
+import type { GameState, LevelData, SimEvent } from '../../core/types.ts';
 import type { IRenderer, RenderFrameMeta, SafeCorridorInsets } from '../renderer.ts';
-import { createCeramicAtlasTexture, createTileTextureFromAtlas } from './ceramicAtlas.ts';
+import {
+  createCheckeredTopTexture,
+  createFrontGlazeTexture,
+  createRadialGlowTexture,
+  createSideAoTexture,
+} from './ceramicAtlas.ts';
+import { FrogSproutMascot } from './frogMascot.ts';
+import { ParticlePool } from './particles.ts';
+import { buildPolyominoMeshes } from './polyominoGeometry.ts';
+import { buildSkyIslandDiorama, type AnimatedIslandHandles } from './skyIsland.ts';
 
-interface CellInstanceRef {
+interface GroupVisual {
   readonly groupIndex: number;
-  readonly cellX: number;
-  readonly cellY: number;
-  readonly colorSlot: number; // 0..5 movable, 6 fixed
-  readonly instanceId: number;
+  readonly bodyMesh: THREE.Mesh;
+  readonly inkRibbon: THREE.Mesh;
+  readonly grabRim: THREE.Mesh;
+  readonly studsGroup: THREE.Group;
+  readonly topLedges: Array<{
+    readonly mesh: THREE.Mesh;
+    readonly cellX: number;
+    readonly cellY: number;
+    readonly tex: THREE.CanvasTexture;
+  }>;
+  readonly disposables: Array<{ dispose(): void }>;
 }
 
-/**
- * Creates a chamfered (0.06u bevel) unit block geometry extending along +Z from 0 to 1, centered on X/Y in [0..1].
- */
-function createChamferedBlockGeometry(): THREE.ExtrudeGeometry {
-  const bevel = 0.06;
-  const s = 1 - bevel * 2;
-  const shape = new THREE.Shape();
-  shape.moveTo(bevel, bevel);
-  shape.lineTo(bevel + s, bevel);
-  shape.lineTo(bevel + s, bevel + s);
-  shape.lineTo(bevel, bevel + s);
-  shape.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 1 - bevel * 2,
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelSegments: 2,
-    curveSegments: 2,
-  });
-  // Shift so Z spans [0, 1] cleanly
-  geo.translate(0, 0, bevel);
-  geo.computeVertexNormals();
-  return geo;
+interface SwitchVisual {
+  readonly pad: THREE.Mesh;
+  readonly handlePivot: THREE.Group;
 }
+
+const PEEK_YAW_ANGLES: Record<-1 | 0 | 1, number> = {
+  [-1]: -14,
+  [0]: 12, // Permanent subtle +12° 3/4 diorama showcase angle
+  [1]: 28,
+};
 
 export class ThreeDioramaRenderer implements IRenderer {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, 16 / 9, 0.2, 160);
+  private camera = new THREE.PerspectiveCamera(24, 16 / 9, 0.2, 180);
 
   private levelRoot = new THREE.Group();
-  private atlasTex: THREE.CanvasTexture | null = null;
+  private islandHandles: AnimatedIslandHandles | null = null;
+  private groupVisuals: GroupVisual[] = [];
+  private switchVisuals = new Map<string, SwitchVisual>();
+
+  private frontMats: THREE.MeshLambertMaterial[] = [];
   private sideMats: THREE.MeshLambertMaterial[] = [];
-  private topMats: THREE.MeshLambertMaterial[] = [];
-  private wallMat: THREE.MeshLambertMaterial | null = null;
-  private blockGeo: THREE.ExtrudeGeometry | null = null;
-  private topCapGeo: THREE.PlaneGeometry | null = null;
+  private inkMat: THREE.MeshBasicMaterial | null = null;
+  private grabRimMat: THREE.MeshBasicMaterial | null = null;
+  private studMat: THREE.MeshLambertMaterial | null = null;
+  private backFrameMat: THREE.MeshLambertMaterial | null = null;
+  private topTexTemplates: Record<'sage' | 'butter' | 'sand', THREE.CanvasTexture | null> = {
+    sage: null,
+    butter: null,
+    sand: null,
+  };
 
-  /** Per-color InstancedMeshes (at most 7 draw calls for all blocks + 7 top-cap albedo-lift planes). */
-  private blockMeshes: Array<THREE.InstancedMesh | null> = [];
-  private topCapMeshes: Array<THREE.InstancedMesh | null> = [];
-  private cellRefs: CellInstanceRef[] = [];
+  private mascot = new FrogSproutMascot();
+  private particles = new ParticlePool();
 
-  /** depthTest: false perimeter outline for grabbed connected polyomino. */
-  private grabOutline: THREE.LineSegments | null = null;
-  private lastGrabbedGroupIndex: number | null = null;
-  private lastGrabbedDepth = -1;
-
-  /** Mascot hierarchy (strictly zero red: #FFF8EB body, #2C7EC9 cerulean scarf, #1E242E inverted-hull outline). */
-  private mascotRoot = new THREE.Group();
-  private scarfMesh: THREE.Mesh | null = null;
-  private contactShadow: THREE.Mesh | null = null;
-
-  /** Suspended kiln-lantern goal beacon. */
   private lanternRoot = new THREE.Group();
+  private lanternPivot = new THREE.Group();
+  private fireflies: THREE.Mesh[] = [];
 
-  /** Counterweight Lever meshes keyed by switch id. */
-  private switchMeshes = new Map<string, THREE.Mesh>();
-
-  /** Render-only final-3-tick (50 ms) cubic-out pull overshoot state. */
   private overshootGroupIndex: number | null = null;
   private overshootTimerSec = 0;
 
-  /** Camera state. */
-  private currentYawDeg = 0;
-  private targetYawDeg = 0;
+  private currentYawDeg = 12;
   private lastRenderTime = 0;
   private viewportW = 800;
   private viewportH = 450;
   private currentLevel: LevelData | null = null;
+  private lastState: GameState | null = null;
   private contextLost = false;
-
-  private readonly tmpMatrix = new THREE.Matrix4();
-  private readonly tmpPos = new THREE.Vector3();
-  private readonly tmpQuat = new THREE.Quaternion();
-  private readonly tmpScale = new THREE.Vector3();
 
   private onContextLost = (e: Event): void => {
     e.preventDefault();
@@ -120,10 +103,8 @@ export class ThreeDioramaRenderer implements IRenderer {
     }
   };
 
-  private lastState: GameState | null = null;
-
   init(container: HTMLElement): void {
-    this.scene.background = new THREE.Color('#1D232C');
+    this.scene.background = new THREE.Color('#CBEAF8');
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -132,7 +113,7 @@ export class ThreeDioramaRenderer implements IRenderer {
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.shadowMap.enabled = false; // Strictly zero dynamic shadow maps
+    renderer.shadowMap.enabled = false;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
@@ -142,265 +123,289 @@ export class ThreeDioramaRenderer implements IRenderer {
     container.appendChild(renderer.domElement);
     this.renderer = renderer;
 
-    // Exactly 1 directional + 1 hemisphere light
-    const hemi = new THREE.HemisphereLight('#FFF6E8', '#2A3342', 0.95);
+    // Warm sunlit daylight lighting (1 hemisphere + 1 key directional, zero dynamic shadow maps)
+    const hemi = new THREE.HemisphereLight('#FFFDF5', '#8DA5C4', 1.15);
     this.scene.add(hemi);
 
-    const dir = new THREE.DirectionalLight('#FFF1DC', 1.15);
-    dir.position.set(8, 14, 12);
-    this.scene.add(dir);
+    const sun = new THREE.DirectionalLight('#FFF3DC', 1.15);
+    sun.position.set(10, 18, 14);
+    this.scene.add(sun);
 
     this.initMaterials();
-    this.blockGeo = createChamferedBlockGeometry();
-    this.topCapGeo = new THREE.PlaneGeometry(0.92, 0.92);
-    this.topCapGeo.rotateX(-Math.PI / 2);
-
     this.scene.add(this.levelRoot);
-    this.buildMascot();
-    this.scene.add(this.mascotRoot);
+    this.scene.add(this.mascot.root);
+    this.scene.add(this.particles.mesh);
     this.buildLantern();
     this.scene.add(this.lanternRoot);
   }
 
   private initMaterials(): void {
-    this.atlasTex?.dispose();
-    this.atlasTex = createCeramicAtlasTexture();
-    const atlasCanvas = this.atlasTex.image as HTMLCanvasElement;
-
-    for (const m of this.sideMats) m.dispose();
-    for (const m of this.topMats) m.dispose();
+    for (const m of this.frontMats) {
+      m.map?.dispose();
+      m.dispose();
+    }
+    for (const m of this.sideMats) {
+      m.map?.dispose();
+      m.dispose();
+    }
+    this.frontMats = [];
     this.sideMats = [];
-    this.topMats = [];
 
     for (let slot = 0; slot < 7; slot++) {
-      const sideTex = createTileTextureFromAtlas(atlasCanvas, slot, false);
-      const topTex = createTileTextureFromAtlas(atlasCanvas, slot, true);
-      this.sideMats.push(new THREE.MeshLambertMaterial({ map: sideTex }));
-      this.topMats.push(new THREE.MeshLambertMaterial({ map: topTex }));
+      this.frontMats.push(new THREE.MeshLambertMaterial({ map: createFrontGlazeTexture(slot) }));
+      this.sideMats.push(new THREE.MeshLambertMaterial({ map: createSideAoTexture(slot) }));
     }
 
-    const wallTex = createTileTextureFromAtlas(atlasCanvas, 7, false);
-    wallTex.wrapS = THREE.RepeatWrapping;
-    wallTex.wrapT = THREE.RepeatWrapping;
-    this.wallMat?.dispose();
-    this.wallMat = new THREE.MeshLambertMaterial({ map: wallTex });
-  }
-
-  private buildMascot(): void {
-    this.mascotRoot.clear();
-    const bodyMat = new THREE.MeshLambertMaterial({ color: MASCOT_BODY_COLOR });
-    const scarfMat = new THREE.MeshLambertMaterial({ color: MASCOT_SCARF_COLOR });
-    const inkMat = new THREE.MeshBasicMaterial({ color: MASCOT_INK_COLOR, side: THREE.BackSide });
-    const gloveMat = new THREE.MeshLambertMaterial({ color: MASCOT_INK_COLOR });
-
-    // Asymmetric taller porcelain torso (non-spherical capsule-like tapered body)
-    const torsoGeo = new THREE.CylinderGeometry(0.21, 0.27, 0.56, 14);
-    const torso = new THREE.Mesh(torsoGeo, bodyMat);
-    torso.position.y = 0.32;
-    this.mascotRoot.add(torso);
-
-    // Inverted-hull ink outline (~2.5 px visual silhouette)
-    const torsoOutline = new THREE.Mesh(torsoGeo, inkMat);
-    torsoOutline.position.copy(torso.position);
-    torsoOutline.scale.set(1.13, 1.08, 1.13);
-    this.mascotRoot.add(torsoOutline);
-
-    // Head + tilted ceramic cap/stem
-    const headGeo = new THREE.SphereGeometry(0.2, 14, 12);
-    const head = new THREE.Mesh(headGeo, bodyMat);
-    head.position.set(0, 0.67, 0);
-    this.mascotRoot.add(head);
-
-    const headOutline = new THREE.Mesh(headGeo, inkMat);
-    headOutline.position.copy(head.position);
-    headOutline.scale.setScalar(1.13);
-    this.mascotRoot.add(headOutline);
-
-    // Tilted kiln-cap stem (asymmetric silhouette)
-    const capGeo = new THREE.ConeGeometry(0.16, 0.2, 10);
-    const cap = new THREE.Mesh(capGeo, bodyMat);
-    cap.position.set(0.05, 0.87, -0.02);
-    cap.rotation.z = -0.28;
-    this.mascotRoot.add(cap);
-
-    const capOutline = new THREE.Mesh(capGeo, inkMat);
-    capOutline.position.copy(cap.position);
-    capOutline.rotation.copy(cap.rotation);
-    capOutline.scale.setScalar(1.15);
-    this.mascotRoot.add(capOutline);
-
-    // Cerulean #2C7EC9 collar & flowing scarf tail (strictly zero red)
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.055, 8, 16), scarfMat);
-    collar.rotation.x = Math.PI / 2;
-    collar.position.y = 0.54;
-    this.mascotRoot.add(collar);
-
-    const tailGeo = new THREE.BoxGeometry(0.11, 0.05, 0.36);
-    tailGeo.translate(0, 0, 0.16);
-    const scarf = new THREE.Mesh(tailGeo, scarfMat);
-    scarf.position.set(0.08, 0.52, 0.12);
-    scarf.rotation.x = -0.25;
-    this.mascotRoot.add(scarf);
-    this.scarfMesh = scarf;
-
-    // Climbing gloves (#1E242E)
-    const gloveGeo = new THREE.SphereGeometry(0.085, 8, 8);
-    const leftGlove = new THREE.Mesh(gloveGeo, gloveMat);
-    leftGlove.position.set(-0.26, 0.36, -0.08);
-    const rightGlove = new THREE.Mesh(gloveGeo, gloveMat);
-    rightGlove.position.set(0.26, 0.36, -0.08);
-    this.mascotRoot.add(leftGlove, rightGlove);
-
-    // Soft contact shadow disc
-    const shadowGeo = new THREE.CircleGeometry(0.32, 16);
-    shadowGeo.rotateX(-Math.PI / 2);
-    const shadowMat = new THREE.MeshBasicMaterial({
-      color: '#0D1117',
-      transparent: true,
-      opacity: 0.36,
-      depthWrite: false,
+    this.inkMat?.dispose();
+    this.inkMat = new THREE.MeshBasicMaterial({
+      color: '#26222E',
+      side: THREE.DoubleSide,
     });
-    const shadow = new THREE.Mesh(shadowGeo, shadowMat);
-    shadow.position.y = 0.015;
-    this.mascotRoot.add(shadow);
-    this.contactShadow = shadow;
+
+    this.grabRimMat?.dispose();
+    this.grabRimMat = new THREE.MeshBasicMaterial({
+      color: '#FFF6CC',
+      depthTest: false,
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+    });
+
+    this.studMat?.dispose();
+    this.studMat = new THREE.MeshLambertMaterial({ color: '#FFF6E6' });
+
+    this.backFrameMat?.dispose();
+    this.backFrameMat = new THREE.MeshLambertMaterial({ color: '#DDD1BE' });
+
+    this.topTexTemplates.sage?.dispose();
+    this.topTexTemplates.butter?.dispose();
+    this.topTexTemplates.sand?.dispose();
+    this.topTexTemplates.sage = createCheckeredTopTexture('sage');
+    this.topTexTemplates.butter = createCheckeredTopTexture('butter');
+    this.topTexTemplates.sand = createCheckeredTopTexture('sand');
   }
 
   private buildLantern(): void {
     this.lanternRoot.clear();
-    const cord = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.025, 0.025, 0.65, 6),
-      new THREE.MeshLambertMaterial({ color: '#1E242E' }),
-    );
-    cord.position.y = 0.85;
-    this.lanternRoot.add(cord);
+    this.lanternPivot.clear();
+    this.fireflies = [];
 
-    const cap = new THREE.Mesh(
-      new THREE.ConeGeometry(0.28, 0.16, 6),
-      new THREE.MeshLambertMaterial({ color: '#39424E' }),
-    );
-    cap.position.y = 0.56;
-    this.lanternRoot.add(cap);
+    const bronze = new THREE.MeshLambertMaterial({ color: '#39404F' });
+    const glowMat = new THREE.MeshBasicMaterial({ color: LANTERN_GLOW_COLOR });
+    const inkMat = new THREE.MeshBasicMaterial({ color: MASCOT_INK_COLOR, side: THREE.BackSide });
 
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.2, 0.17, 0.36, 6),
-      new THREE.MeshBasicMaterial({ color: LANTERN_GLOW_COLOR }),
-    );
-    body.position.y = 0.34;
-    this.lanternRoot.add(body);
+    this.lanternPivot.position.y = 1.05;
+    this.lanternRoot.add(this.lanternPivot);
 
-    const base = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.18, 0.14, 0.08, 6),
-      new THREE.MeshLambertMaterial({ color: '#39424E' }),
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.42, 6), bronze);
+    cord.position.y = -0.21;
+    this.lanternPivot.add(cord);
+
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.18, 6), bronze);
+    roof.position.y = -0.44;
+    this.lanternPivot.add(roof);
+
+    const bodyGeo = new THREE.CylinderGeometry(0.22, 0.18, 0.36, 6);
+    const body = new THREE.Mesh(bodyGeo, glowMat);
+    body.position.y = -0.68;
+    const bodyOut = new THREE.Mesh(bodyGeo, inkMat);
+    bodyOut.position.copy(body.position);
+    bodyOut.scale.set(1.12, 1.06, 1.12);
+    this.lanternPivot.add(body, bodyOut);
+
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.14, 0.09, 6), bronze);
+    base.position.y = -0.88;
+    this.lanternPivot.add(base);
+
+    // Warm additive glow halo sprite
+    const haloTex = createRadialGlowTexture('rgba(255, 232, 130, 0.72)', 'rgba(255, 232, 130, 0)');
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: haloTex,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
     );
-    base.position.y = 0.14;
-    this.lanternRoot.add(base);
+    halo.position.set(0, -0.68, 0.05);
+    halo.scale.set(1.55, 1.55, 1);
+    this.lanternPivot.add(halo);
+
+    // 4 tiny orbiting golden firefly motes
+    const ffGeo = new THREE.SphereGeometry(0.045, 6, 6);
+    const ffMat = new THREE.MeshBasicMaterial({ color: '#FFF5B8' });
+    for (let i = 0; i < 4; i++) {
+      const ff = new THREE.Mesh(ffGeo, ffMat);
+      this.lanternRoot.add(ff);
+      this.fireflies.push(ff);
+    }
+  }
+
+  private clearLevelVisuals(): void {
+    for (const gv of this.groupVisuals) {
+      for (const d of gv.disposables) d.dispose();
+    }
+    this.groupVisuals = [];
+    this.islandHandles?.dispose();
+    this.islandHandles = null;
+    this.switchVisuals.clear();
+    this.levelRoot.clear();
   }
 
   loadLevel(level: LevelData, state: GameState): void {
     this.currentLevel = level;
     this.lastState = state;
-    this.levelRoot.clear();
-    this.cellRefs = [];
-    this.blockMeshes = new Array(7).fill(null);
-    this.topCapMeshes = new Array(7).fill(null);
-    this.switchMeshes.clear();
-    this.grabOutline = null;
-    this.lastGrabbedGroupIndex = null;
-    this.lastGrabbedDepth = -1;
+    this.clearLevelVisuals();
 
-    // 1. Anchor Wall (#2B3340) at z = 0 with recessed grid grooves
-    const wallW = level.width;
-    const wallH = level.height;
-    if (this.wallMat?.map) {
-      this.wallMat.map.repeat.set(wallW, wallH);
+    // 1. Floating Sky-Garden Island Environment (open sky behind empty cells!)
+    this.islandHandles = buildSkyIslandDiorama(level.width, level.height);
+    this.levelRoot.add(this.islandHandles.group);
+
+    // 2. Tight-fitting sculptural limestone back-plate ONLY behind occupied puzzle cells (z = -0.22..0.0)
+    // Never covers empty '.' cells, so every silhouette reads crisply against the sunlit sky!
+    const allOccupiedCells: Array<readonly [number, number]> = [];
+    for (const g of state.groups) {
+      for (const c of g.cells) allOccupiedCells.push(c);
     }
-    const wallMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(wallW + 0.5, wallH + 0.5, 0.45),
-      this.wallMat ?? new THREE.MeshLambertMaterial({ color: WALL_COLOR }),
-    );
-    wallMesh.position.set(wallW / 2, wallH / 2, -0.225);
-    this.levelRoot.add(wallMesh);
+    if (allOccupiedCells.length > 0 && this.backFrameMat) {
+      const silhouette = buildPolyominoMeshes(allOccupiedCells);
+      const backMesh = new THREE.Mesh(silhouette.extrudeGeo, this.backFrameMat);
+      backMesh.scale.set(1, 1, 0.22);
+      backMesh.position.set(0, 0, -0.22);
+      this.levelRoot.add(backMesh);
 
-    // 2. Walkable Courtyard Apron (z = 0..FLOOR_MAX_Z)
-    const floorMat = new THREE.MeshLambertMaterial({ color: '#374151' });
-    const floorMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(wallW + 1.2, 0.4, FLOOR_MAX_Z + 0.8),
-      floorMat,
-    );
-    floorMesh.position.set(wallW / 2, -0.2, FLOOR_MAX_Z / 2 + 0.15);
-    this.levelRoot.add(floorMesh);
-
-    // Subtle tile lines on floor apron so depth steps (z=1..4) read immediately
-    const gridLines: number[] = [];
-    for (let z = 1; z <= FLOOR_MAX_Z; z++) {
-      gridLines.push(0, 0.008, z, wallW, 0.008, z);
-    }
-    for (let x = 0; x <= wallW; x++) {
-      gridLines.push(x, 0.008, 0, x, 0.008, FLOOR_MAX_Z);
-    }
-    const floorLineGeo = new THREE.BufferGeometry();
-    floorLineGeo.setAttribute('position', new THREE.Float32BufferAttribute(gridLines, 3));
-    const floorLines = new THREE.LineSegments(
-      floorLineGeo,
-      new THREE.LineBasicMaterial({ color: '#505C6E', transparent: true, opacity: 0.45 }),
-    );
-    this.levelRoot.add(floorLines);
-
-    // 3. Bucket all block cells by color slot (0..5 movable, 6 fixed) into InstancedMeshes
-    const counts = new Array<number>(7).fill(0);
-    for (let gi = 0; gi < state.groups.length; gi++) {
-      const g = state.groups[gi]!;
-      const slot = g.fixed ? 6 : g.colorIndex % 6;
-      counts[slot]! += g.cells.length;
+      // Bold espresso silhouette border behind the entire monument
+      const backInk = new THREE.Mesh(silhouette.inkRibbonGeo, this.inkMat!);
+      backInk.position.set(0, 0, -1.005);
+      this.levelRoot.add(backInk);
     }
 
-    const cursors = new Array<number>(7).fill(0);
-    for (let slot = 0; slot < 7; slot++) {
-      const c = counts[slot]!;
-      if (c === 0 || !this.blockGeo || !this.topCapGeo) continue;
-      const mesh = new THREE.InstancedMesh(this.blockGeo, this.sideMats[slot]!, c);
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      this.levelRoot.add(mesh);
-      this.blockMeshes[slot] = mesh;
-
-      const capMesh = new THREE.InstancedMesh(this.topCapGeo, this.topMats[slot]!, c);
-      capMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      this.levelRoot.add(capMesh);
-      this.topCapMeshes[slot] = capMesh;
-    }
+    // 3. Seamless Merged Polyomino Sculpture for each BlockGroup
+    const studGeo = new THREE.SphereGeometry(0.042, 8, 6);
+    const topGeo = new THREE.PlaneGeometry(0.96, 1.0);
+    topGeo.rotateX(-Math.PI / 2);
 
     for (let gi = 0; gi < state.groups.length; gi++) {
       const g = state.groups[gi]!;
       const slot = g.fixed ? 6 : g.colorIndex % 6;
-      for (const [cx, cy] of g.cells) {
-        const idx = cursors[slot]!++;
-        this.cellRefs.push({
-          groupIndex: gi,
-          cellX: cx,
-          cellY: cy,
-          colorSlot: slot,
-          instanceId: idx,
-        });
+      const built = buildPolyominoMeshes(g.cells);
+      const disposables: Array<{ dispose(): void }> = [
+        built.extrudeGeo,
+        built.inkRibbonGeo,
+        built.grabRimGeo,
+      ];
+
+      // ExtrudeGeometry uses material index 0 for front/back caps and index 1 for side walls!
+      const bodyMesh = new THREE.Mesh(built.extrudeGeo, [
+        this.frontMats[slot]!,
+        this.sideMats[slot]!,
+      ]);
+      this.levelRoot.add(bodyMesh);
+
+      const inkRibbon = new THREE.Mesh(built.inkRibbonGeo, this.inkMat!);
+      inkRibbon.renderOrder = 4;
+      this.levelRoot.add(inkRibbon);
+
+      const grabRim = new THREE.Mesh(built.grabRimGeo, this.grabRimMat!);
+      grabRim.renderOrder = 20;
+      grabRim.visible = false;
+      this.levelRoot.add(grabRim);
+
+      // Subtle glazed corner studs at convex polyomino corners
+      const studsGroup = new THREE.Group();
+      for (const [sx, sy] of built.cornerStuds) {
+        const stud = new THREE.Mesh(studGeo, this.studMat!);
+        stud.position.set(sx, sy, 0.004);
+        stud.scale.set(1, 1, 0.45);
+        studsGroup.add(stud);
       }
+      this.levelRoot.add(studsGroup);
+
+      // Bright sunlit checkered top walking ledges on exposed top cells of this group
+      const topVariant: 'sage' | 'butter' | 'sand' =
+        g.fixed ? 'sand' : slot === 2 || slot === 5 ? 'butter' : slot === 3 ? 'sand' : 'sage';
+      const baseTex = this.topTexTemplates[topVariant]!;
+      const topLedges: GroupVisual['topLedges'] = [];
+
+      for (const [cx, cy] of built.topCells) {
+        const tex = baseTex.clone();
+        tex.needsUpdate = true;
+        const mat = new THREE.MeshLambertMaterial({ map: tex });
+        const mesh = new THREE.Mesh(topGeo, mat);
+        this.levelRoot.add(mesh);
+        topLedges.push({ mesh, cellX: cx, cellY: cy, tex });
+        disposables.push(tex, mat);
+      }
+
+      this.groupVisuals.push({
+        groupIndex: gi,
+        bodyMesh,
+        inkRibbon,
+        grabRim,
+        studsGroup,
+        topLedges,
+        disposables,
+      });
     }
 
-    // 4. Counterweight Lever indicators on switch cells
-    const leverMat = new THREE.MeshLambertMaterial({ color: '#F0B429' });
+    // 4. Cozy Brass-and-Ceramic Counterweight Levers
+    const padMat = new THREE.MeshLambertMaterial({ color: '#F4BC38' });
+    const ringMat = new THREE.MeshLambertMaterial({ color: '#39404F' });
+    const knobMat = new THREE.MeshLambertMaterial({ color: '#2C7EC9' });
     for (const sw of level.switches) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.16, 10), leverMat);
-      this.levelRoot.add(post);
-      this.switchMeshes.set(sw.id, post);
-    }
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.1, 12), padMat);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.04, 8, 16), ringMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 0.02;
+      pad.add(rim);
 
-    // 5. Position kiln-lantern at goal cell
-    const [gx, gy] = level.goal;
-    this.lanternRoot.position.set(gx + 0.5, gy + 0.1, 1.5);
+      const handlePivot = new THREE.Group();
+      handlePivot.position.y = 0.05;
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.32, 8), ringMat);
+      rod.position.y = 0.16;
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), knobMat);
+      knob.position.y = 0.34;
+      handlePivot.add(rod, knob);
+      pad.add(handlePivot);
+
+      this.levelRoot.add(pad);
+      this.switchVisuals.set(sw.id, { pad, handlePivot });
+    }
   }
 
   notifyPullComplete(groupIndex: number): void {
     this.overshootGroupIndex = groupIndex;
-    this.overshootTimerSec = 0.05; // Final-3-tick (50 ms) render-only cubic-out overshoot (1.06 -> 1.00)
+    this.overshootTimerSec = 0.05; // Render-only 50 ms cubic-out overshoot (1.06 -> 1.00)
+  }
+
+  notifySimEvent(ev: SimEvent, state: GameState): void {
+    const px = state.px / SUB;
+    const py = state.py / SUB;
+    const pz = state.pz / SUB;
+
+    switch (ev.type) {
+      case 'Footstep':
+        this.particles.emitDustBurst(px, py, pz, 2, 0.35);
+        break;
+      case 'Jump':
+        this.mascot.triggerJumpStretch();
+        this.particles.emitDustBurst(px, py, pz, 5, 0.85);
+        break;
+      case 'Land':
+        this.mascot.triggerLandSquash();
+        this.particles.emitDustBurst(px, py, pz, 7, 1.1);
+        break;
+      case 'PullComplete':
+      case 'PushComplete':
+        this.particles.emitDustBurst(px, py, pz - 0.3, 6, 0.95);
+        break;
+      case 'SwitchActivated':
+        this.particles.emitSparkleBurst(px, py, pz, 12);
+        break;
+      case 'Win':
+        this.particles.emitWinConfetti(state.goal[0] + 0.5, state.goal[1] + 0.4, 1.2);
+        break;
+    }
   }
 
   resize(width: number, height: number): void {
@@ -414,95 +419,48 @@ export class ThreeDioramaRenderer implements IRenderer {
   private getEffectiveGroupDepth(state: GameState, gi: number): number {
     let depth: number = state.groups[gi]!.depth;
 
-    // Smoothly interpolate active PullStep / PushStep / SideStep
     if (state.activeStep && state.activeStep.groupIndex === gi) {
       const prog = 1 - state.activeStep.ticksRemaining / state.activeStep.totalTicks;
       const eased = 1 - (1 - prog) * (1 - prog);
       depth += state.activeStep.deltaDepth * eased;
     }
 
-    // Render-only 50 ms cubic-out overshoot (1.06 -> 1.00) on pull completion
     if (this.overshootGroupIndex === gi && this.overshootTimerSec > 0 && depth > 0) {
-      const t = this.overshootTimerSec / 0.05; // 1 -> 0
-      const boost = 0.06 * t * t * t;
-      depth += boost;
+      const t = this.overshootTimerSec / 0.05;
+      depth += 0.06 * t * t * t;
     }
 
     return depth;
   }
 
-  private rebuildGrabOutline(state: GameState, gi: number, depth: number): void {
-    if (this.grabOutline) {
-      this.levelRoot.remove(this.grabOutline);
-      this.grabOutline.geometry.dispose();
-      this.grabOutline = null;
-    }
-    const g = state.groups[gi];
-    if (!g) return;
-
-    const cellSet = new Set(g.cells.map(([x, y]) => `${x},${y}`));
-    const zFace = Math.max(0.06, depth) + 0.015;
-    const pts: number[] = [];
-
-    for (const [cx, cy] of g.cells) {
-      // Only emit exterior perimeter edges of the connected polyomino
-      if (!cellSet.has(`${cx},${cy + 1}`)) {
-        pts.push(cx, cy + 1, zFace, cx + 1, cy + 1, zFace);
-      }
-      if (!cellSet.has(`${cx},${cy - 1}`)) {
-        pts.push(cx, cy, zFace, cx + 1, cy, zFace);
-      }
-      if (!cellSet.has(`${cx - 1},${cy}`)) {
-        pts.push(cx, cy, zFace, cx, cy + 1, zFace);
-      }
-      if (!cellSet.has(`${cx + 1},${cy}`)) {
-        pts.push(cx + 1, cy, zFace, cx + 1, cy + 1, zFace);
-      }
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    const mat = new THREE.LineBasicMaterial({
-      color: GRAB_OUTLINE_COLOR,
-      depthTest: false, // Spec: always readable through overlapping stepped blocks
-      transparent: true,
-      opacity: 0.95,
-    });
-    const lines = new THREE.LineSegments(geo, mat);
-    lines.renderOrder = 20;
-    this.levelRoot.add(lines);
-    this.grabOutline = lines;
-  }
-
   private updateCamera(state: GameState, meta: RenderFrameMeta, dtSec: number): void {
-    this.targetYawDeg = meta.peekIndex * PEEK_YAW_DEG;
-    const k = Math.min(1, dtSec / (PEEK_EASE_MS / 1000) * 3.5);
-    this.currentYawDeg += (this.targetYawDeg - this.currentYawDeg) * k;
+    const targetYawDeg = PEEK_YAW_ANGLES[meta.peekIndex];
+    const k = Math.min(1, (dtSec / (PEEK_EASE_MS / 1000)) * 3.5);
+    this.currentYawDeg += (targetYawDeg - this.currentYawDeg) * k;
 
     const w = state.width;
     const h = state.height;
     const cx = w / 2;
-    const cy = h / 2;
-    const cz = 1.2;
+    const cy = h / 2 + 0.15;
+    const cz = 1.25;
 
     const insets: SafeCorridorInsets = meta.insets;
     const safeW = Math.max(120, this.viewportW - insets.left - insets.right);
     const safeH = Math.max(120, this.viewportH - insets.top - insets.bottom);
 
-    const fovRad = THREE.MathUtils.degToRad(CAMERA_FOV_DEG);
+    const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
     const tanHalfFov = Math.tan(fovRad / 2);
 
-    // Fit up to 12x10 inside the dynamic safe corridor; above 12x10, cap fit span and follow player
-    const fitH = Math.min(h + 1.8, 11.5);
-    const fitW = Math.min(w + 2.2, 13.5);
+    // Frame both the sculpture AND the charming floating island edges cleanly
+    const fitH = Math.min(h + 3.4, 12.2);
+    const fitW = Math.min(w + 4.4, 14.5);
     const fracH = safeH / this.viewportH;
     const fracW = safeW / this.viewportW;
 
     const distH = fitH / (2 * tanHalfFov * fracH);
     const distW = fitW / (2 * tanHalfFov * this.camera.aspect * fracW);
-    const dist = Math.max(distH, distW, 11);
+    const dist = Math.max(distH, distW, 13.5);
 
-    // Shift look-at target slightly so puzzle centers inside the safe corridor (away from HUD controls)
     const offsetXFrac = (insets.right - insets.left) / (2 * this.viewportW);
     const offsetYFrac = (insets.bottom - insets.top) / (2 * this.viewportH);
     const visibleH = 2 * dist * tanHalfFov;
@@ -511,22 +469,17 @@ export class ThreeDioramaRenderer implements IRenderer {
     let targetX = cx + offsetXFrac * visibleW;
     let targetY = cy - offsetYFrac * visibleH;
 
-    // Gentle player follow for walls larger than 12x10
-    if (w > 12) {
-      targetX = THREE.MathUtils.lerp(cx, state.px / SUB, 0.45) + offsetXFrac * visibleW;
-    }
-    if (h > 10) {
-      targetY = THREE.MathUtils.lerp(cy, state.py / SUB, 0.45) - offsetYFrac * visibleH;
-    }
+    if (w > 12) targetX = THREE.MathUtils.lerp(cx, state.px / SUB, 0.45) + offsetXFrac * visibleW;
+    if (h > 10) targetY = THREE.MathUtils.lerp(cy, state.py / SUB, 0.45) - offsetYFrac * visibleH;
 
     const yawRad = THREE.MathUtils.degToRad(this.currentYawDeg);
-    const elRad = THREE.MathUtils.degToRad(CAMERA_EL_DEG);
+    const elRad = THREE.MathUtils.degToRad(21);
 
-    const camX = targetX + Math.sin(yawRad) * Math.cos(elRad) * dist;
-    const camY = targetY + Math.sin(elRad) * dist;
-    const camZ = cz + Math.cos(yawRad) * Math.cos(elRad) * dist;
-
-    this.camera.position.set(camX, camY, camZ);
+    this.camera.position.set(
+      targetX + Math.sin(yawRad) * Math.cos(elRad) * dist,
+      targetY + Math.sin(elRad) * dist,
+      cz + Math.cos(yawRad) * Math.cos(elRad) * dist,
+    );
     this.camera.lookAt(targetX, targetY, cz);
   }
 
@@ -534,79 +487,59 @@ export class ThreeDioramaRenderer implements IRenderer {
     if (!this.renderer || this.contextLost) return;
     this.lastState = state;
 
-    const dtSec = this.lastRenderTime > 0 ? Math.min(0.05, meta.elapsedSec - this.lastRenderTime) : 1 / 60;
+    const dtSec =
+      this.lastRenderTime > 0 ? Math.min(0.05, meta.elapsedSec - this.lastRenderTime) : 1 / 60;
     this.lastRenderTime = meta.elapsedSec;
     if (this.overshootTimerSec > 0) {
       this.overshootTimerSec = Math.max(0, this.overshootTimerSec - dtSec);
       if (this.overshootTimerSec === 0) this.overshootGroupIndex = null;
     }
 
-    // 1. Update InstancedMesh transforms for all blocks
-    const dirtySlots = new Set<number>();
-    for (let i = 0; i < this.cellRefs.length; i++) {
-      const ref = this.cellRefs[i]!;
-      const depth = this.getEffectiveGroupDepth(state, ref.groupIndex);
-      const visDepth = Math.max(0.08, depth); // Depth 0 sits slightly proud (0.08u) of anchor wall so color/pattern reads clearly
+    // 1. Update Floating Sky-Garden Island (waterfalls, clouds, bobbing mini-islets)
+    this.islandHandles?.update(meta.elapsedSec);
 
-      const mesh = this.blockMeshes[ref.colorSlot];
-      if (mesh) {
-        this.tmpPos.set(ref.cellX, ref.cellY, 0);
-        this.tmpScale.set(1, 1, visDepth);
-        this.tmpMatrix.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
-        mesh.setMatrixAt(ref.instanceId, this.tmpMatrix);
-        dirtySlots.add(ref.colorSlot);
+    // 2. Update Seamless Polyomino Sculptures, Bold Ink Outlines & Checkered Sunlit Tops
+    for (let i = 0; i < this.groupVisuals.length; i++) {
+      const gv = this.groupVisuals[i]!;
+      const depth = this.getEffectiveGroupDepth(state, gv.groupIndex);
+      const visDepth = Math.max(0.18, depth);
+
+      gv.bodyMesh.scale.set(1, 1, visDepth);
+      // Ink ribbon was built at z = 1.006, so translate by (visDepth - 1.0) to sit flush on front face!
+      gv.inkRibbon.position.z = visDepth - 1.0;
+      gv.studsGroup.position.z = visDepth;
+
+      const isGrabbed = state.grabbedGroupIndex === gv.groupIndex;
+      gv.grabRim.visible = isGrabbed;
+      if (isGrabbed && this.grabRimMat) {
+        gv.grabRim.position.z = visDepth - 1.0;
+        this.grabRimMat.opacity = 0.78 + Math.sin(meta.elapsedSec * 9) * 0.2;
       }
 
-      const cap = this.topCapMeshes[ref.colorSlot];
-      if (cap) {
-        if (depth > 0.05) {
-          this.tmpPos.set(ref.cellX + 0.5, ref.cellY + 1.003, visDepth / 2);
-          this.tmpScale.set(1, 1, visDepth);
+      for (const tl of gv.topLedges) {
+        if (depth > 0.08) {
+          tl.mesh.visible = true;
+          tl.mesh.position.set(tl.cellX + 0.5, tl.cellY + 1.004, visDepth / 2);
+          tl.mesh.scale.set(1, 1, Math.max(0.1, visDepth - 0.03));
+          tl.tex.repeat.set(1, Math.max(1, Math.round(depth)));
         } else {
-          this.tmpPos.set(0, -100, 0);
-          this.tmpScale.set(0.001, 0.001, 0.001);
+          tl.mesh.visible = false;
         }
-        this.tmpMatrix.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
-        cap.setMatrixAt(ref.instanceId, this.tmpMatrix);
       }
     }
 
-    for (const slot of dirtySlots) {
-      if (this.blockMeshes[slot]) this.blockMeshes[slot]!.instanceMatrix.needsUpdate = true;
-      if (this.topCapMeshes[slot]) this.topCapMeshes[slot]!.instanceMatrix.needsUpdate = true;
-    }
-
-    // 2. Update Grabbed-Group perimeter outline
-    if (state.grabbedGroupIndex !== null) {
-      const depth = this.getEffectiveGroupDepth(state, state.grabbedGroupIndex);
-      if (
-        this.lastGrabbedGroupIndex !== state.grabbedGroupIndex ||
-        Math.abs(this.lastGrabbedDepth - depth) > 0.005
-      ) {
-        this.rebuildGrabOutline(state, state.grabbedGroupIndex, depth);
-        this.lastGrabbedGroupIndex = state.grabbedGroupIndex;
-        this.lastGrabbedDepth = depth;
-      }
-    } else if (this.grabOutline) {
-      this.levelRoot.remove(this.grabOutline);
-      this.grabOutline.geometry.dispose();
-      this.grabOutline = null;
-      this.lastGrabbedGroupIndex = null;
-      this.lastGrabbedDepth = -1;
-    }
-
-    // 3. Update Counterweight Lever positions
+    // 3. Update Counterweight Levers
     for (const sw of state.switches) {
-      const mesh = this.switchMeshes.get(sw.id);
-      if (!mesh) continue;
+      const vis = this.switchVisuals.get(sw.id);
+      if (!vis) continue;
       const gi = state.wallGroups[sw.cell[1] * state.width + sw.cell[0]] ?? -1;
       const d = gi >= 0 ? this.getEffectiveGroupDepth(state, gi) : 1;
       const pressed = state.activatedSwitches.has(sw.id);
-      mesh.position.set(sw.cell[0] + 0.5, sw.cell[1] + 1 + (pressed ? 0.03 : 0.08), Math.max(0.5, d - 0.5));
-      mesh.scale.y = pressed ? 0.35 : 1;
+      vis.pad.position.set(sw.cell[0] + 0.5, sw.cell[1] + 1.04, Math.max(0.5, d - 0.5));
+      vis.handlePivot.rotation.z = pressed ? -0.68 : 0.45;
     }
 
-    // 4. Update Mascot position (with smooth step interpolation)
+    // 4. Update Chubby Frog/Sprout Mascot
     let px = state.px / SUB;
     let py = state.py / SUB;
     let pz = state.pz / SUB;
@@ -617,36 +550,35 @@ export class ThreeDioramaRenderer implements IRenderer {
       py = (state.activeStep.startPy + (state.activeStep.endPy - state.activeStep.startPy) * e) / SUB;
       pz = (state.activeStep.startPz + (state.activeStep.endPz - state.activeStep.startPz) * e) / SUB;
     }
-    this.mascotRoot.position.set(px, py, pz);
+    this.mascot.update(state, px, py, pz, meta.elapsedSec, dtSec);
 
-    const targetRotY = Math.atan2(state.facingX, state.facingZ) + Math.PI;
-    this.mascotRoot.rotation.y = targetRotY;
-
-    if (this.scarfMesh) {
-      const sway = state.fsm === 'Walk' ? Math.sin(meta.elapsedSec * 14) * 0.25 : Math.sin(meta.elapsedSec * 3) * 0.06;
-      this.scarfMesh.rotation.y = sway;
-    }
-    if (this.contactShadow) {
-      this.contactShadow.visible = state.grounded;
-    }
-
-    // 5. Animate Kiln-Lantern Goal Beacon
+    // 5. Update Glowing Kiln-Lantern & Orbiting Golden Fireflies
     const [gx, gy] = state.goal;
     const goalBelowGi = gy > 0 ? (state.wallGroups[(gy - 1) * state.width + gx] ?? -1) : -1;
-    const goalZ = goalBelowGi >= 0 ? Math.max(1.0, this.getEffectiveGroupDepth(state, goalBelowGi)) - 0.5 : 1.0;
-    this.lanternRoot.position.set(
-      gx + 0.5,
-      gy + 0.14 + Math.sin(meta.elapsedSec * 2.8) * 0.06,
-      Math.max(0.55, goalZ),
-    );
-    this.lanternRoot.rotation.y = meta.elapsedSec * 0.9;
+    const goalZ = goalBelowGi >= 0 ? Math.max(1.0, this.getEffectiveGroupDepth(state, goalBelowGi)) - 0.5 : 0.85;
+    this.lanternRoot.position.set(gx + 0.5, gy + 0.14, Math.max(0.55, goalZ));
+    this.lanternPivot.rotation.z = Math.sin(meta.elapsedSec * 2.4) * 0.08;
+    this.lanternPivot.rotation.y = meta.elapsedSec * 0.65;
 
-    // 6. Camera & Render
+    for (let i = 0; i < this.fireflies.length; i++) {
+      const ff = this.fireflies[i]!;
+      const ang = meta.elapsedSec * (1.8 + i * 0.35) + i * 1.57;
+      ff.position.set(
+        Math.cos(ang) * 0.46,
+        0.38 + Math.sin(ang * 1.6) * 0.18,
+        Math.sin(ang) * 0.46,
+      );
+    }
+
+    // 6. Update Particles & Camera
+    this.particles.update(dtSec);
     this.updateCamera(state, meta, dtSec);
     this.renderer.render(this.scene, this.camera);
   }
 
   dispose(): void {
+    this.clearLevelVisuals();
+    this.particles.dispose();
     if (this.renderer) {
       this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
       this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
@@ -654,11 +586,5 @@ export class ThreeDioramaRenderer implements IRenderer {
       this.renderer.domElement.remove();
       this.renderer = null;
     }
-    this.atlasTex?.dispose();
-    this.blockGeo?.dispose();
-    this.topCapGeo?.dispose();
-    for (const m of this.sideMats) m.dispose();
-    for (const m of this.topMats) m.dispose();
-    this.wallMat?.dispose();
   }
 }

@@ -223,6 +223,7 @@ async function bootstrap(): Promise<void> {
       }
 
       for (const ev of events) {
+        renderer.notifySimEvent?.(ev, state);
         switch (ev.type) {
           case 'Footstep':
             audio.play('footstep', 0.45);

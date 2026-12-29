@@ -20,16 +20,24 @@ export interface HudCallbacks {
   readonly onFirstGesture: () => void;
 }
 
+const PEEK_LABELS: Record<-1 | 0 | 1, string> = {
+  [-1]: '-14°',
+  [0]: '+12°',
+  [1]: '+28°',
+};
+
 export class ControlsOverlay {
   readonly root: HTMLDivElement;
   readonly stickZone: HTMLDivElement;
+  private readonly stickHint: HTMLDivElement;
   private readonly stickRing: HTMLDivElement;
   private readonly stickKnob: HTMLDivElement;
   private readonly titleEl: HTMLSpanElement;
   private readonly statsEl: HTMLSpanElement;
   private readonly grabBtn: HTMLButtonElement;
-  private readonly muteBtn: HTMLButtonElement;
-  private readonly peekLabel: HTMLButtonElement;
+  private readonly muteMenuBtn: HTMLButtonElement;
+  private readonly peekLabel: HTMLSpanElement;
+  private readonly menuPopover: HTMLDivElement;
 
   private readonly levelModal: HTMLDivElement;
   private readonly levelGrid: HTMLDivElement;
@@ -45,6 +53,7 @@ export class ControlsOverlay {
   private toastTimer: number | null = null;
   private currentCardSvg = '';
   private currentLevelTitle = '';
+  private currentParMoves = 5;
 
   constructor(parent: HTMLElement, private readonly cb: HudCallbacks) {
     this.root = document.createElement('div');
@@ -53,42 +62,77 @@ export class ControlsOverlay {
       <div class="hud-top">
         <div class="hud-title-card" data-action="levels" title="Select Level">
           <span class="hud-level-name">Poohp</span>
-          <span class="hud-stats">Moves 0 / Par 3</span>
+          <span class="hud-stats">0/5</span>
+          <span style="font-size:10px;opacity:0.65;">&#9662;</span>
         </div>
         <div class="hud-pill-group">
-          <button class="hud-btn" data-action="peek-left" title="Peek Left (Q)">&#9664;</button>
-          <button class="hud-btn" data-action="peek-reset" title="Camera Yaw">0°</button>
-          <button class="hud-btn" data-action="peek-right" title="Peek Right (E)">&#9654;</button>
-          <button class="hud-btn" data-action="undo" title="Undo / Hold to Rewind (U)">&#8630;</button>
-          <button class="hud-btn" data-action="restart" title="Restart (R)">&#8635;</button>
-          <button class="hud-btn" data-action="share" title="Blueprint Code & Level Card">QR</button>
-          <button class="hud-btn" data-action="mute" title="Toggle Audio">&#128266;</button>
+          <button class="hud-btn icon-only" data-action="undo" title="Undo / Hold to Rewind (U)" aria-label="Undo">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+          </button>
+          <button class="hud-btn icon-only" data-action="restart" title="Restart (R)" aria-label="Restart">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          </button>
+          <button class="hud-btn icon-only" data-action="menu" title="More Options" aria-label="Menu">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></svg>
+          </button>
         </div>
       </div>
 
-      <div class="stick-zone"></div>
+      <div class="menu-popover">
+        <button class="hud-btn" data-action="levels">
+          <span>&#9733;</span><span>All 15 Levels</span>
+        </button>
+        <button class="hud-btn" data-action="share">
+          <span>&#9635;</span><span>Blueprint &amp; QR Card</span>
+        </button>
+        <button class="hud-btn" data-action="mute">
+          <span>&#128266;</span><span data-role="mute-label">Sound: On</span>
+        </button>
+      </div>
+
+      <div class="peek-pill" title="Peek Camera (Q / E)">
+        <button data-action="peek-left" aria-label="Peek Left">&#9664;</button>
+        <span class="peek-angle">+12°</span>
+        <button data-action="peek-right" aria-label="Peek Right">&#9654;</button>
+      </div>
+
+      <div class="stick-zone">
+        <div class="stick-hint">
+          <svg width="52" height="52" viewBox="0 0 52 52" fill="none" stroke="#26222E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45">
+            <path d="M26 7l-4 5h8l-4-5zM26 45l-4-5h8l-4 5zM7 26l5-4v8l-5-4zM45 26l-5-4v8l5-4z"/>
+            <circle cx="26" cy="26" r="5"/>
+          </svg>
+        </div>
+      </div>
       <div class="stick-ring"></div>
       <div class="stick-knob"></div>
 
       <div class="action-cluster">
-        <button class="action-btn btn-grab" data-action="grab">GRAB</button>
-        <button class="action-btn btn-jump" data-action="jump">JUMP</button>
+        <button class="action-btn btn-grab" data-action="grab">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+          <span>GRAB</span>
+        </button>
+        <button class="action-btn btn-jump" data-action="jump">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>
+          <span>JUMP</span>
+        </button>
       </div>
 
       <div class="win-banner">
-        <h3 style="margin:0 0 6px;color:#F0B429;">Lantern Reached!</h3>
-        <p class="win-stats" style="margin:0 0 14px;font-size:13px;color:#CBD5E1;"></p>
+        <div style="font-size:28px;margin-bottom:4px;">&#127775;</div>
+        <h3 style="margin:0 0 6px;color:#E85D38;font-size:20px;font-weight:900;">Lantern Reached!</h3>
+        <p class="win-stats" style="margin:0 0 14px;font-size:13px;font-weight:700;color:#696373;"></p>
         <div class="modal-row" style="justify-content:center;">
           <button class="hud-btn" data-action="win-replay">Replay</button>
-          <button class="hud-btn active" data-action="win-next">Next Level &rarr;</button>
+          <button class="hud-btn primary" data-action="win-next">Next Island &rarr;</button>
         </div>
       </div>
 
       <div class="modal-backdrop" data-modal="levels">
         <div class="modal-card">
           <div class="modal-header">
-            <h3 class="modal-title">Campaign Levels</h3>
-            <button class="hud-btn" data-close="levels">&times;</button>
+            <h3 class="modal-title">Sky-Garden Campaign</h3>
+            <button class="hud-btn icon-only" data-close="levels">&times;</button>
           </div>
           <div class="level-grid"></div>
         </div>
@@ -98,19 +142,19 @@ export class ControlsOverlay {
         <div class="modal-card">
           <div class="modal-header">
             <h3 class="modal-title">Blueprint Code &amp; Level Card</h3>
-            <button class="hud-btn" data-close="share">&times;</button>
+            <button class="hud-btn icon-only" data-close="share">&times;</button>
           </div>
-          <div style="font-size:12px;color:#CBD5E1;">Share current level link (<code>#L=</code>):</div>
+          <div style="font-size:12px;font-weight:700;color:#696373;">Share current level link (<code>#L=</code>):</div>
           <input class="blueprint-input" data-role="share-url" readonly />
           <div class="modal-row">
-            <button class="hud-btn active" data-action="copy-url">Copy Link</button>
+            <button class="hud-btn primary" data-action="copy-url">Copy Link</button>
             <button class="hud-btn" data-action="download-qr">Download Level Card SVG</button>
           </div>
           <div class="qr-preview"></div>
-          <div style="font-size:12px;color:#CBD5E1;margin-top:14px;">Load a Blueprint Code (<code>#L=...</code>):</div>
+          <div style="font-size:12px;font-weight:700;color:#696373;margin-top:14px;">Load a Blueprint Code (<code>#L=...</code>):</div>
           <input class="blueprint-input" data-role="import-code" placeholder="Paste #L=... or full URL" />
           <div class="modal-row">
-            <button class="hud-btn active" data-action="load-code">Load Blueprint</button>
+            <button class="hud-btn primary" data-action="load-code">Load Blueprint</button>
           </div>
         </div>
       </div>
@@ -121,13 +165,15 @@ export class ControlsOverlay {
     parent.appendChild(this.root);
 
     this.stickZone = this.root.querySelector('.stick-zone')!;
+    this.stickHint = this.root.querySelector('.stick-hint')!;
     this.stickRing = this.root.querySelector('.stick-ring')!;
     this.stickKnob = this.root.querySelector('.stick-knob')!;
     this.titleEl = this.root.querySelector('.hud-level-name')!;
     this.statsEl = this.root.querySelector('.hud-stats')!;
     this.grabBtn = this.root.querySelector('[data-action="grab"]')!;
-    this.muteBtn = this.root.querySelector('[data-action="mute"]')!;
-    this.peekLabel = this.root.querySelector('[data-action="peek-reset"]')!;
+    this.muteMenuBtn = this.root.querySelector('[data-action="mute"]')!;
+    this.peekLabel = this.root.querySelector('.peek-angle')!;
+    this.menuPopover = this.root.querySelector('.menu-popover')!;
 
     this.levelModal = this.root.querySelector('[data-modal="levels"]')!;
     this.levelGrid = this.root.querySelector('.level-grid')!;
@@ -145,21 +191,21 @@ export class ControlsOverlay {
   private bindEvents(): void {
     const unlock = () => this.cb.onFirstGesture();
 
-    // Pointer-down instant triggers for tactile Jump & Grab
     const jumpBtn = this.root.querySelector('[data-action="jump"]') as HTMLButtonElement;
     jumpBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       unlock();
+      this.menuPopover.classList.remove('open');
       this.cb.onJump();
     });
 
     this.grabBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       unlock();
+      this.menuPopover.classList.remove('open');
       this.cb.onGrabToggle();
     });
 
-    // Undo tap / Hold >= 350 ms continuous Rewind
     const undoBtn = this.root.querySelector('[data-action="undo"]') as HTMLButtonElement;
     const endRewind = () => {
       if (this.rewindTimer !== null) {
@@ -171,6 +217,7 @@ export class ControlsOverlay {
     undoBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       unlock();
+      this.menuPopover.classList.remove('open');
       this.cb.onUndo();
       this.rewindTimer = window.setTimeout(() => {
         this.cb.onRewindHeldChange(true);
@@ -186,6 +233,7 @@ export class ControlsOverlay {
       if (!target) {
         if (e.target === this.levelModal) this.levelModal.classList.remove('open');
         if (e.target === this.shareModal) this.shareModal.classList.remove('open');
+        this.menuPopover.classList.remove('open');
         return;
       }
 
@@ -194,7 +242,14 @@ export class ControlsOverlay {
       if (close === 'share') { this.shareModal.classList.remove('open'); return; }
 
       const action = target.getAttribute('data-action');
+      if (action !== 'menu') {
+        this.menuPopover.classList.remove('open');
+      }
+
       switch (action) {
+        case 'menu':
+          this.menuPopover.classList.toggle('open');
+          break;
         case 'levels':
           this.levelModal.classList.add('open');
           break;
@@ -249,9 +304,11 @@ export class ControlsOverlay {
     try {
       const { url } = await this.cb.onExportBlueprint();
       this.shareUrlInput.value = url;
-      const parMatch = this.statsEl.textContent?.match(/Par\s+(\d+)/);
-      const par = parMatch ? Number(parMatch[1]) : 3;
-      this.currentCardSvg = buildLevelCardSvg(url, this.currentLevelTitle || 'Custom Level', par);
+      this.currentCardSvg = buildLevelCardSvg(
+        url,
+        this.currentLevelTitle || 'Custom Level',
+        this.currentParMoves,
+      );
       this.qrPreview.innerHTML = this.currentCardSvg;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : 'Failed to encode Blueprint Code.');
@@ -269,10 +326,13 @@ export class ControlsOverlay {
   }
 
   setMutedVisual(muted: boolean): void {
-    this.muteBtn.innerHTML = muted ? '&#128263;' : '&#128266;';
+    this.muteMenuBtn.innerHTML = muted
+      ? '<span>&#128263;</span><span>Sound: Off</span>'
+      : '<span>&#128266;</span><span>Sound: On</span>';
   }
 
   updateStickVisual(s: StickState): void {
+    this.stickHint.classList.toggle('hidden', s.active);
     if (!s.active) {
       this.stickRing.style.display = 'none';
       this.stickKnob.style.display = 'none';
@@ -288,9 +348,10 @@ export class ControlsOverlay {
 
   updateHud(state: GameState, peekIndex: -1 | 0 | 1): void {
     this.currentLevelTitle = state.title;
+    this.currentParMoves = state.parMoves;
     this.titleEl.textContent = state.title;
-    this.statsEl.textContent = `Moves ${state.moveCount} / Par ${state.parMoves}`;
-    this.peekLabel.textContent = peekIndex === 0 ? '0°' : peekIndex < 0 ? '-18°' : '+18°';
+    this.statsEl.textContent = `${state.moveCount}/${state.parMoves}`;
+    this.peekLabel.textContent = PEEK_LABELS[peekIndex];
     const isLatched = state.grabbedGroupIndex !== null;
     this.grabBtn.classList.toggle('latched', isLatched);
   }
@@ -340,6 +401,10 @@ export class ControlsOverlay {
   }
 
   dismissAnyOverlay(): boolean {
+    if (this.menuPopover.classList.contains('open')) {
+      this.menuPopover.classList.remove('open');
+      return true;
+    }
     if (this.shareModal.classList.contains('open')) {
       this.shareModal.classList.remove('open');
       return true;
@@ -355,17 +420,12 @@ export class ControlsOverlay {
     return false;
   }
 
-  /**
-   * Computes exact dynamic safe-corridor insets for camera framing in both Landscape and Portrait.
-   */
   getSafeCorridorInsets(): SafeCorridorInsets {
     const w = window.innerWidth;
     const h = window.innerHeight;
     if (w >= h) {
-      // Landscape blueprint corridor: left 136 dp, right 124 dp, top 64 dp, bottom 12 dp
-      return { left: 136, right: 124, top: 64, bottom: 12 };
+      return { left: 140, right: 132, top: 64, bottom: 14 };
     }
-    // Portrait adaptive corridor: controls docked cleanly at bottom (184 dp)
-    return { left: 16, right: 16, top: 64, bottom: 184 };
+    return { left: 16, right: 16, top: 64, bottom: 196 };
   }
 }

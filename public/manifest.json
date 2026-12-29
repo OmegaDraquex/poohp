@@ -4,8 +4,8 @@
   "description": "Matte ceramic stepped-block climbing puzzle game.",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#1D232C",
-  "theme_color": "#1D232C",
+  "background_color": "#CBEAF8",
+  "theme_color": "#70B8E8",
   "icons": [
     {
       "src": "./icon-192.png",
