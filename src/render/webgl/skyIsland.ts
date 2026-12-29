@@ -442,55 +442,72 @@ export function buildSkyIslandDiorama(
   const mistMat = new THREE.MeshBasicMaterial({ color: theme.waterFoam, transparent: true, opacity: 0.55, depthWrite: false });
   disposables.push(mistMat);
 
-  const streamConfigs: ReadonlyArray<{ x: number; zShift: number; width: number }> = [
-    { x: -1.05, zShift: 0.15, width: 1.15 }, // Left main stream (wider, curved bridge)
-    { x: levelWidth + 1.0, zShift: -0.25, width: 0.85 }, // Right narrower brook (stepping stones!)
+  const streamConfigs: ReadonlyArray<{ x: number; width: number }> = [
+    { x: -1.05, width: 1.15 }, // Left main stream (wider, curved bridge)
+    { x: levelWidth + 1.0, width: 0.85 }, // Right narrower brook (stepping stones!)
   ];
 
+  const bedUnderlayMat = new THREE.MeshLambertMaterial({ color: theme.earthLower });
+  disposables.push(bedUnderlayMat);
+
   for (const sc of streamConfigs) {
-    // Raised dirt/stone banks framing the recessed water bed
-    const bankGeo = new THREE.BoxGeometry(0.16, 0.12, FLOOR_MAX_Z + 1.7);
+    // Compute exact front/back Z coordinates where this stream meets the curved oval island edge
+    // so the water channel & waterfall NEVER clip into the grass deck or earth cliff!
+    const dxNorm = Math.min(0.92, Math.abs(sc.x - cx) / rx);
+    const halfChordZ = rz * Math.sqrt(Math.max(0.12, 1 - dxNorm * dxNorm));
+    const zBack = islandZ - halfChordZ * 0.72;
+    const zFront = islandZ + halfChordZ * 0.98;
+    const streamLen = Math.max(2.2, zFront - zBack);
+    const streamMidZ = (zBack + zFront) / 2;
+
+    // Raised dirt/stone banks framing the stream channel (sit cleanly above grass top y=-0.08)
+    const bankGeo = new THREE.BoxGeometry(0.18, 0.12, streamLen);
     const bankL = new THREE.Mesh(bankGeo, bankMat);
-    bankL.position.set(sc.x - sc.width / 2 - 0.06, -0.09, FLOOR_MAX_Z / 2 + 0.15);
+    bankL.position.set(sc.x - sc.width / 2 - 0.07, -0.03, streamMidZ);
     const bankR = new THREE.Mesh(bankGeo, bankMat);
-    bankR.position.set(sc.x + sc.width / 2 + 0.06, -0.09, FLOOR_MAX_Z / 2 + 0.15);
+    bankR.position.set(sc.x + sc.width / 2 + 0.07, -0.03, streamMidZ);
     group.add(bankL, bankR);
 
-    // Slightly recessed stream surface
-    const bed = new THREE.Mesh(new THREE.BoxGeometry(sc.width, 0.06, FLOOR_MAX_Z + 1.75), waterMat);
-    bed.position.set(sc.x, -0.11, FLOOR_MAX_Z / 2 + 0.18);
+    // Dark recessed riverbed underlay seated cleanly above capMesh (y=-0.08) to prevent any Z-fighting
+    const underlay = new THREE.Mesh(new THREE.BoxGeometry(sc.width, 0.018, streamLen), bedUnderlayMat);
+    underlay.position.set(sc.x, -0.068, streamMidZ);
+    group.add(underlay);
+
+    // Translucent water surface floating cleanly above the riverbed (top at y=-0.042, well above grass -0.08)
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(sc.width, 0.026, streamLen + 0.08), waterMat);
+    bed.position.set(sc.x, -0.055, streamMidZ + 0.04);
     bed.receiveShadow = true;
     group.add(bed);
 
-    // Layered tapered translucent waterfall sheet spilling over front lip
-    const lipZ = islandZ + rz * 0.84;
+    // Layered tapered translucent waterfall sheet spilling cleanly OUTSIDE the front turf lip
+    const lipZ = zFront + 0.09;
     const wfOuter = new THREE.Mesh(new THREE.PlaneGeometry(sc.width * 0.96, 3.3), wfMat);
-    wfOuter.position.set(sc.x, -1.78, lipZ);
+    wfOuter.position.set(sc.x, -1.70, lipZ);
     const wfInner = new THREE.Mesh(new THREE.PlaneGeometry(sc.width * 0.58, 2.9), wfMat);
-    wfInner.position.set(sc.x, -1.62, lipZ + 0.05);
+    wfInner.position.set(sc.x, -1.54, lipZ + 0.05);
     group.add(wfOuter, wfInner);
 
-    // Soft lip foam & dissolving mist clouds at waterfall base
+    // Soft lip foam bridging the water edge over the grass overhang & dissolving mist at waterfall base
     for (let k = 0; k < 3; k++) {
       const lipFoam = new THREE.Mesh(new THREE.SphereGeometry(0.16 + k * 0.02, 7, 6), mistMat);
       lipFoam.scale.set(1.2, 0.55, 0.9);
-      lipFoam.position.set(sc.x + (k - 1) * (sc.width * 0.28), -0.14, lipZ - 0.02);
+      lipFoam.position.set(sc.x + (k - 1) * (sc.width * 0.28), -0.07, lipZ - 0.02);
       group.add(lipFoam);
 
       const botMist = new THREE.Mesh(new THREE.SphereGeometry(0.28, 7, 6), mistMat);
       botMist.scale.set(1.3, 0.7, 1.0);
-      botMist.position.set(sc.x + (k - 1) * 0.25, -3.15, lipZ + 0.06);
+      botMist.position.set(sc.x + (k - 1) * 0.25, -3.12, lipZ + 0.06);
       group.add(botMist);
-      mistPuffs.push({ mesh: botMist, baseY: -3.15, phase: k * 2.1 + sc.x });
+      mistPuffs.push({ mesh: botMist, baseY: -3.12, phase: k * 2.1 + sc.x });
     }
   }
 
   // 6. Asymmetric Storybook Scenery (breaks mirror symmetry + grounded blob shadows!)
   // LEFT SIDE: Curved wooden bridge + tall biome tree + cozy garden lamp
   const bridgeL = makeArchedBridge(theme, inkMat);
-  bridgeL.position.set(-1.05, -0.09, FLOOR_MAX_Z * 0.58);
+  bridgeL.position.set(-1.05, -0.05, FLOOR_MAX_Z * 0.58);
   group.add(bridgeL);
-  addBlobShadow(group, -1.05, -0.075, FLOOR_MAX_Z * 0.58, 0.85, blobShadowMat);
+  addBlobShadow(group, -1.05, -0.038, FLOOR_MAX_Z * 0.58, 0.85, blobShadowMat);
 
   const treeL = makeBiomeTree(theme, inkMat, 1.22);
   treeL.position.set(-2.05, -0.08, 0.65);
@@ -520,7 +537,7 @@ export function buildSkyIslandDiorama(
   const stepStoneMat = new THREE.MeshLambertMaterial({ color: theme.paverMain });
   for (let s = 0; s < 3; s++) {
     const st = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 0.08, 7), stepStoneMat);
-    st.position.set(levelWidth + 0.65 + s * 0.36, -0.08, FLOOR_MAX_Z * 0.42 + (s === 1 ? 0.1 : -0.04));
+    st.position.set(levelWidth + 0.65 + s * 0.36, -0.03, FLOOR_MAX_Z * 0.42 + (s === 1 ? 0.1 : -0.04));
     st.receiveShadow = true;
     group.add(st);
   }
