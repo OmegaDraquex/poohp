@@ -1,4 +1,4 @@
-import type { GameState, LevelData, SimEvent } from '../core/types.ts';
+import type { BiomeId, GameState, LevelData, SimEvent } from '../core/types.ts';
 
 export interface SafeCorridorInsets {
   readonly left: number;
@@ -8,8 +8,9 @@ export interface SafeCorridorInsets {
 }
 
 export interface RenderFrameMeta {
-  readonly alpha: number; // 0..1 interpolation alpha
-  readonly peekIndex: -1 | 0 | 1; // -14°, +12°, +28°
+  readonly alpha: number;
+  readonly cameraYawDeg: number;
+  readonly cameraElDeg: number;
   readonly elapsedSec: number;
   readonly insets: SafeCorridorInsets;
 }
@@ -21,5 +22,6 @@ export interface IRenderer {
   resize(width: number, height: number): void;
   notifyPullComplete(groupIndex: number): void;
   notifySimEvent?(ev: SimEvent, state: GameState): void;
+  setThemeOverride?(theme: BiomeId | null): void;
   dispose(): void;
 }

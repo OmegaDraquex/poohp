@@ -2,7 +2,7 @@ export interface KeyboardSnapshot {
   moveX: -1 | 0 | 1;
   moveZ: -1 | 0 | 1;
   jumpPressed: boolean;
-  grabTogglePressed: boolean;
+  grabHeld: boolean;
   undoPressed: boolean;
   rewindHeld: boolean;
   peekDelta: -1 | 0 | 1;
@@ -12,13 +12,11 @@ export interface KeyboardSnapshot {
 export class KeyboardInput {
   private readonly down = new Set<string>();
   private jumpEdge = false;
-  private grabEdge = false;
   private undoEdge = false;
   private peekDelta: -1 | 0 | 1 = 0;
   private restartEdge = false;
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    // Ignore typing inside modal inputs
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
@@ -38,9 +36,6 @@ export class KeyboardInput {
 
     if (isFresh) {
       if (code === 'Space') this.jumpEdge = true;
-      if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyJ' || code === 'KeyZ') {
-        this.grabEdge = true;
-      }
       if (code === 'KeyU' || code === 'Backspace') this.undoEdge = true;
       if (code === 'KeyQ') this.peekDelta = -1;
       if (code === 'KeyE') this.peekDelta = 1;
@@ -77,12 +72,17 @@ export class KeyboardInput {
 
     const moveX: -1 | 0 | 1 = left === right ? 0 : left ? -1 : 1;
     const moveZ: -1 | 0 | 1 = up === down ? 0 : up ? -1 : 1;
+    const grabHeld =
+      this.down.has('ShiftLeft') ||
+      this.down.has('ShiftRight') ||
+      this.down.has('KeyJ') ||
+      this.down.has('KeyZ');
 
     const snap: KeyboardSnapshot = {
       moveX,
       moveZ,
       jumpPressed: this.jumpEdge,
-      grabTogglePressed: this.grabEdge,
+      grabHeld,
       undoPressed: this.undoEdge,
       rewindHeld: this.down.has('KeyU') || this.down.has('Backspace'),
       peekDelta: this.peekDelta,
@@ -90,7 +90,6 @@ export class KeyboardInput {
     };
 
     this.jumpEdge = false;
-    this.grabEdge = false;
     this.undoEdge = false;
     this.peekDelta = 0;
     this.restartEdge = false;

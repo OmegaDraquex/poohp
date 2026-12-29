@@ -1,35 +1,32 @@
-// Cozy Storybook Floating Sky-Garden Island Three.js Renderer
-// Seamless merged ink-outlined polyominoes, open sunlit sky behind empty cells,
-// sunlit checkered walkable top ledges, Frog/Sprout mascot, glowing lantern + fireflies,
-// single-draw-call particle pool, permanent +12° 3/4 diorama camera (-14° / +12° / +28° Peek).
-// Strictly zero EffectComposer, zero dynamic shadow maps.
+// Cohesive Handcrafted Storybook Three.js Renderer (Poohp v2.0)
+// - 5 Biome Themes (Default Meadow, Beach Cove, Cherry Blossoms, Winter Peak, Halloween Hollow)
+// - Real soft directional cast shadows (1024x1024 PCFSoftShadowMap) + patio-base contact AO + warm rim light
+// - Handcrafted glazed stoneware polyominoes (ZERO metal rivets!) with refined ink borders & sunlit checkered tops
+// - Grounded Goal Pedestal with real warm PointLight & soft exponential radial bloom
+// - Smooth continuous invisible board-drag orbit camera (yaw -34°..+34°, el 14°..34°)
 
 import * as THREE from 'three';
-import {
-  LANTERN_GLOW_COLOR,
-  MASCOT_INK_COLOR,
-  PEEK_EASE_MS,
-  SUB,
-} from '../../core/constants.ts';
-import type { GameState, LevelData, SimEvent } from '../../core/types.ts';
+import { SUB } from '../../core/constants.ts';
+import type { BiomeId, GameState, LevelData, SimEvent } from '../../core/types.ts';
 import type { IRenderer, RenderFrameMeta, SafeCorridorInsets } from '../renderer.ts';
 import {
   createCheckeredTopTexture,
   createFrontGlazeTexture,
-  createRadialGlowTexture,
   createSideAoTexture,
+  createWallContactAoTexture,
 } from './ceramicAtlas.ts';
 import { FrogSproutMascot } from './frogMascot.ts';
+import { buildGroundedGoalPedestal, type GoalPedestalHandles } from './goalPedestal.ts';
 import { ParticlePool } from './particles.ts';
 import { buildPolyominoMeshes } from './polyominoGeometry.ts';
 import { buildSkyIslandDiorama, type AnimatedIslandHandles } from './skyIsland.ts';
+import { BIOME_THEMES, type BiomePalette } from './themes.ts';
 
 interface GroupVisual {
   readonly groupIndex: number;
   readonly bodyMesh: THREE.Mesh;
   readonly inkRibbon: THREE.Mesh;
   readonly grabRim: THREE.Mesh;
-  readonly studsGroup: THREE.Group;
   readonly topLedges: Array<{
     readonly mesh: THREE.Mesh;
     readonly cellX: number;
@@ -44,28 +41,27 @@ interface SwitchVisual {
   readonly handlePivot: THREE.Group;
 }
 
-const PEEK_YAW_ANGLES: Record<-1 | 0 | 1, number> = {
-  [-1]: -14,
-  [0]: 12, // Permanent subtle +12° 3/4 diorama showcase angle
-  [1]: 28,
-};
-
 export class ThreeDioramaRenderer implements IRenderer {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(24, 16 / 9, 0.2, 180);
 
+  private hemiLight = new THREE.HemisphereLight('#FFFBF0', '#7B93AC', 1.05);
+  private sunLight = new THREE.DirectionalLight('#FFF2D6', 1.25);
+  private rimLight = new THREE.DirectionalLight('#FFE5B4', 0.42);
+
   private levelRoot = new THREE.Group();
   private islandHandles: AnimatedIslandHandles | null = null;
+  private goalPedestal: GoalPedestalHandles | null = null;
   private groupVisuals: GroupVisual[] = [];
   private switchVisuals = new Map<string, SwitchVisual>();
 
-  private frontMats: THREE.MeshLambertMaterial[] = [];
-  private sideMats: THREE.MeshLambertMaterial[] = [];
+  private frontMats: THREE.MeshStandardMaterial[] = [];
+  private sideMats: THREE.MeshStandardMaterial[] = [];
   private inkMat: THREE.MeshBasicMaterial | null = null;
   private grabRimMat: THREE.MeshBasicMaterial | null = null;
-  private studMat: THREE.MeshLambertMaterial | null = null;
-  private backFrameMat: THREE.MeshLambertMaterial | null = null;
+  private backFrameMat: THREE.MeshStandardMaterial | null = null;
+  private wallAoTex: THREE.CanvasTexture | null = null;
   private topTexTemplates: Record<'sage' | 'butter' | 'sand', THREE.CanvasTexture | null> = {
     sage: null,
     butter: null,
@@ -75,18 +71,17 @@ export class ThreeDioramaRenderer implements IRenderer {
   private mascot = new FrogSproutMascot();
   private particles = new ParticlePool();
 
-  private lanternRoot = new THREE.Group();
-  private lanternPivot = new THREE.Group();
-  private fireflies: THREE.Mesh[] = [];
-
   private overshootGroupIndex: number | null = null;
   private overshootTimerSec = 0;
 
   private currentYawDeg = 12;
+  private currentElDeg = 21;
   private lastRenderTime = 0;
   private viewportW = 800;
   private viewportH = 450;
   private currentLevel: LevelData | null = null;
+  private currentTheme: BiomePalette = BIOME_THEMES.default;
+  private themeOverride: BiomeId | null = null;
   private lastState: GameState | null = null;
   private contextLost = false;
 
@@ -104,7 +99,8 @@ export class ThreeDioramaRenderer implements IRenderer {
   };
 
   init(container: HTMLElement): void {
-    this.scene.background = new THREE.Color('#CBEAF8');
+    this.scene.background = new THREE.Color('#CBE5F4');
+    this.scene.fog = new THREE.Fog('#C5E1F2', 26, 70);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -113,7 +109,9 @@ export class ThreeDioramaRenderer implements IRenderer {
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.shadowMap.enabled = false;
+    // Soft grounded directional cast shadows (tight 1024x1024 frustum — mobile-friendly < 1.2 ms)
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
@@ -123,20 +121,38 @@ export class ThreeDioramaRenderer implements IRenderer {
     container.appendChild(renderer.domElement);
     this.renderer = renderer;
 
-    // Warm sunlit daylight lighting (1 hemisphere + 1 key directional, zero dynamic shadow maps)
-    const hemi = new THREE.HemisphereLight('#FFFDF5', '#8DA5C4', 1.15);
-    this.scene.add(hemi);
+    // 1. Hemisphere + Key Directional (with soft shadows) + Warm Back-Rim Light
+    this.scene.add(this.hemiLight);
 
-    const sun = new THREE.DirectionalLight('#FFF3DC', 1.15);
-    sun.position.set(10, 18, 14);
-    this.scene.add(sun);
+    this.sunLight.position.set(9, 16, 12);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.width = 1024;
+    this.sunLight.shadow.mapSize.height = 1024;
+    this.sunLight.shadow.camera.near = 2;
+    this.sunLight.shadow.camera.far = 42;
+    this.sunLight.shadow.camera.left = -8.5;
+    this.sunLight.shadow.camera.right = 8.5;
+    this.sunLight.shadow.camera.top = 8.5;
+    this.sunLight.shadow.camera.bottom = -8.5;
+    this.sunLight.shadow.bias = -0.0008;
+    this.sunLight.shadow.normalBias = 0.03;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.rimLight.position.set(-10, 8, -10);
+    this.scene.add(this.rimLight);
 
     this.initMaterials();
     this.scene.add(this.levelRoot);
     this.scene.add(this.mascot.root);
     this.scene.add(this.particles.mesh);
-    this.buildLantern();
-    this.scene.add(this.lanternRoot);
+  }
+
+  setThemeOverride(theme: BiomeId | null): void {
+    this.themeOverride = theme;
+    if (this.currentLevel && this.lastState) {
+      this.loadLevel(this.currentLevel, this.lastState);
+    }
   }
 
   private initMaterials(): void {
@@ -151,14 +167,27 @@ export class ThreeDioramaRenderer implements IRenderer {
     this.frontMats = [];
     this.sideMats = [];
 
+    // Tactile matte-glazed ceramic clay (soft specular bevel sheen, ZERO metal rivets!)
     for (let slot = 0; slot < 7; slot++) {
-      this.frontMats.push(new THREE.MeshLambertMaterial({ map: createFrontGlazeTexture(slot) }));
-      this.sideMats.push(new THREE.MeshLambertMaterial({ map: createSideAoTexture(slot) }));
+      this.frontMats.push(
+        new THREE.MeshStandardMaterial({
+          map: createFrontGlazeTexture(slot),
+          roughness: 0.74,
+          metalness: 0.02,
+        }),
+      );
+      this.sideMats.push(
+        new THREE.MeshStandardMaterial({
+          map: createSideAoTexture(slot),
+          roughness: 0.8,
+          metalness: 0.02,
+        }),
+      );
     }
 
     this.inkMat?.dispose();
     this.inkMat = new THREE.MeshBasicMaterial({
-      color: '#26222E',
+      color: '#2B2533',
       side: THREE.DoubleSide,
     });
 
@@ -171,11 +200,15 @@ export class ThreeDioramaRenderer implements IRenderer {
       side: THREE.DoubleSide,
     });
 
-    this.studMat?.dispose();
-    this.studMat = new THREE.MeshLambertMaterial({ color: '#FFF6E6' });
-
     this.backFrameMat?.dispose();
-    this.backFrameMat = new THREE.MeshLambertMaterial({ color: '#DDD1BE' });
+    this.backFrameMat = new THREE.MeshStandardMaterial({
+      color: '#D9CEBD',
+      roughness: 0.88,
+      metalness: 0.02,
+    });
+
+    this.wallAoTex?.dispose();
+    this.wallAoTex = createWallContactAoTexture();
 
     this.topTexTemplates.sage?.dispose();
     this.topTexTemplates.butter?.dispose();
@@ -185,62 +218,6 @@ export class ThreeDioramaRenderer implements IRenderer {
     this.topTexTemplates.sand = createCheckeredTopTexture('sand');
   }
 
-  private buildLantern(): void {
-    this.lanternRoot.clear();
-    this.lanternPivot.clear();
-    this.fireflies = [];
-
-    const bronze = new THREE.MeshLambertMaterial({ color: '#39404F' });
-    const glowMat = new THREE.MeshBasicMaterial({ color: LANTERN_GLOW_COLOR });
-    const inkMat = new THREE.MeshBasicMaterial({ color: MASCOT_INK_COLOR, side: THREE.BackSide });
-
-    this.lanternPivot.position.y = 1.05;
-    this.lanternRoot.add(this.lanternPivot);
-
-    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.42, 6), bronze);
-    cord.position.y = -0.21;
-    this.lanternPivot.add(cord);
-
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.18, 6), bronze);
-    roof.position.y = -0.44;
-    this.lanternPivot.add(roof);
-
-    const bodyGeo = new THREE.CylinderGeometry(0.22, 0.18, 0.36, 6);
-    const body = new THREE.Mesh(bodyGeo, glowMat);
-    body.position.y = -0.68;
-    const bodyOut = new THREE.Mesh(bodyGeo, inkMat);
-    bodyOut.position.copy(body.position);
-    bodyOut.scale.set(1.12, 1.06, 1.12);
-    this.lanternPivot.add(body, bodyOut);
-
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.14, 0.09, 6), bronze);
-    base.position.y = -0.88;
-    this.lanternPivot.add(base);
-
-    // Warm additive glow halo sprite
-    const haloTex = createRadialGlowTexture('rgba(255, 232, 130, 0.72)', 'rgba(255, 232, 130, 0)');
-    const halo = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: haloTex,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    halo.position.set(0, -0.68, 0.05);
-    halo.scale.set(1.55, 1.55, 1);
-    this.lanternPivot.add(halo);
-
-    // 4 tiny orbiting golden firefly motes
-    const ffGeo = new THREE.SphereGeometry(0.045, 6, 6);
-    const ffMat = new THREE.MeshBasicMaterial({ color: '#FFF5B8' });
-    for (let i = 0; i < 4; i++) {
-      const ff = new THREE.Mesh(ffGeo, ffMat);
-      this.lanternRoot.add(ff);
-      this.fireflies.push(ff);
-    }
-  }
-
   private clearLevelVisuals(): void {
     for (const gv of this.groupVisuals) {
       for (const d of gv.disposables) d.dispose();
@@ -248,6 +225,8 @@ export class ThreeDioramaRenderer implements IRenderer {
     this.groupVisuals = [];
     this.islandHandles?.dispose();
     this.islandHandles = null;
+    this.goalPedestal?.dispose();
+    this.goalPedestal = null;
     this.switchVisuals.clear();
     this.levelRoot.clear();
   }
@@ -257,12 +236,37 @@ export class ThreeDioramaRenderer implements IRenderer {
     this.lastState = state;
     this.clearLevelVisuals();
 
-    // 1. Floating Sky-Garden Island Environment (open sky behind empty cells!)
-    this.islandHandles = buildSkyIslandDiorama(level.width, level.height);
+    const biomeId: BiomeId = this.themeOverride ?? level.theme ?? 'default';
+    const theme = BIOME_THEMES[biomeId];
+    this.currentTheme = theme;
+
+    // Apply biome atmosphere, fog & sunlit/twilight lighting
+    this.scene.background = new THREE.Color(theme.skyHorizon);
+    this.scene.fog = new THREE.Fog(theme.fogColor, 26, 68);
+    this.hemiLight.color.set(theme.hemiSky);
+    this.hemiLight.groundColor.set(theme.hemiGround);
+    this.sunLight.color.set(theme.sunColor);
+    this.sunLight.intensity = theme.sunIntensity;
+    this.sunLight.target.position.set(level.width / 2, level.height / 2, 1);
+    this.sunLight.position.set(level.width / 2 + 7, level.height + 13, 11);
+    this.rimLight.color.set(theme.rimColor);
+
+    // 1. Handcrafted Tapered Asymmetric Floating Island for active Biome
+    this.islandHandles = buildSkyIslandDiorama(level.width, level.height, theme);
     this.levelRoot.add(this.islandHandles.group);
 
-    // 2. Tight-fitting sculptural limestone back-plate ONLY behind occupied puzzle cells (z = -0.22..0.0)
-    // Never covers empty '.' cells, so every silhouette reads crisply against the sunlit sky!
+    // 2. Soft Contact AO Strip along the patio base where the puzzle meets the floor (z = 0..0.9)
+    if (this.wallAoTex) {
+      const aoPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(level.width, 0.85),
+        new THREE.MeshBasicMaterial({ map: this.wallAoTex, transparent: true, depthWrite: false }),
+      );
+      aoPlane.rotation.x = -Math.PI / 2;
+      aoPlane.position.set(level.width / 2, 0.008, 0.42);
+      this.levelRoot.add(aoPlane);
+    }
+
+    // 3. Tight-fitting sculptural limestone back-plate ONLY behind occupied puzzle cells (z = -0.36..-0.18)
     const allOccupiedCells: Array<readonly [number, number]> = [];
     for (const g of state.groups) {
       for (const c of g.cells) allOccupiedCells.push(c);
@@ -272,16 +276,16 @@ export class ThreeDioramaRenderer implements IRenderer {
       const backMesh = new THREE.Mesh(silhouette.extrudeGeo, this.backFrameMat);
       backMesh.scale.set(1, 1, 0.18);
       backMesh.position.set(0, 0, -0.36);
+      backMesh.castShadow = true;
+      backMesh.receiveShadow = true;
       this.levelRoot.add(backMesh);
 
-      // Bold espresso silhouette border behind the entire monument
       const backInk = new THREE.Mesh(silhouette.inkRibbonGeo, this.inkMat!);
       backInk.position.set(0, 0, -1.185);
       this.levelRoot.add(backInk);
     }
 
-    // 3. Seamless Merged Polyomino Sculpture for each BlockGroup
-    const studGeo = new THREE.SphereGeometry(0.042, 8, 6);
+    // 4. Seamless Glazed Ceramic Polyominoes (NO metal corner studs!)
     const topGeo = new THREE.PlaneGeometry(0.96, 1.0);
     topGeo.rotateX(-Math.PI / 2);
 
@@ -295,11 +299,12 @@ export class ThreeDioramaRenderer implements IRenderer {
         built.grabRimGeo,
       ];
 
-      // ExtrudeGeometry uses material index 0 for front/back caps and index 1 for side walls!
       const bodyMesh = new THREE.Mesh(built.extrudeGeo, [
         this.frontMats[slot]!,
         this.sideMats[slot]!,
       ]);
+      bodyMesh.castShadow = true;
+      bodyMesh.receiveShadow = true;
       this.levelRoot.add(bodyMesh);
 
       const inkRibbon = new THREE.Mesh(built.inkRibbonGeo, this.inkMat!);
@@ -311,17 +316,6 @@ export class ThreeDioramaRenderer implements IRenderer {
       grabRim.visible = false;
       this.levelRoot.add(grabRim);
 
-      // Subtle glazed corner studs at convex polyomino corners
-      const studsGroup = new THREE.Group();
-      for (const [sx, sy] of built.cornerStuds) {
-        const stud = new THREE.Mesh(studGeo, this.studMat!);
-        stud.position.set(sx, sy, 0.004);
-        stud.scale.set(1, 1, 0.45);
-        studsGroup.add(stud);
-      }
-      this.levelRoot.add(studsGroup);
-
-      // Bright sunlit checkered top walking ledges on exposed top cells of this group
       const topVariant: 'sage' | 'butter' | 'sand' =
         g.fixed ? 'sand' : slot === 2 || slot === 5 ? 'butter' : slot === 3 ? 'sand' : 'sage';
       const baseTex = this.topTexTemplates[topVariant]!;
@@ -330,8 +324,9 @@ export class ThreeDioramaRenderer implements IRenderer {
       for (const [cx, cy] of built.topCells) {
         const tex = baseTex.clone();
         tex.needsUpdate = true;
-        const mat = new THREE.MeshLambertMaterial({ map: tex });
+        const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.78, metalness: 0.02 });
         const mesh = new THREE.Mesh(topGeo, mat);
+        mesh.receiveShadow = true;
         this.levelRoot.add(mesh);
         topLedges.push({ mesh, cellX: cx, cellY: cy, tex });
         disposables.push(tex, mat);
@@ -342,18 +337,23 @@ export class ThreeDioramaRenderer implements IRenderer {
         bodyMesh,
         inkRibbon,
         grabRim,
-        studsGroup,
         topLedges,
         disposables,
       });
     }
 
-    // 4. Cozy Brass-and-Ceramic Counterweight Levers
-    const padMat = new THREE.MeshLambertMaterial({ color: '#F4BC38' });
-    const ringMat = new THREE.MeshLambertMaterial({ color: '#39404F' });
-    const knobMat = new THREE.MeshLambertMaterial({ color: '#2C7EC9' });
+    // 5. Grounded Goal Pedestal seated solidly on the goal block surface!
+    this.goalPedestal = buildGroundedGoalPedestal(biomeId, theme.goalLightColor);
+    this.levelRoot.add(this.goalPedestal.root);
+
+    // 6. Counterweight Levers
+    const padMat = new THREE.MeshStandardMaterial({ color: '#F4BC38', roughness: 0.6 });
+    const ringMat = new THREE.MeshStandardMaterial({ color: '#39404F', roughness: 0.75 });
+    const knobMat = new THREE.MeshStandardMaterial({ color: '#2C7EC9', roughness: 0.55 });
     for (const sw of level.switches) {
       const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.1, 12), padMat);
+      pad.castShadow = true;
+      pad.receiveShadow = true;
       const rim = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.04, 8, 16), ringMat);
       rim.rotation.x = Math.PI / 2;
       rim.position.y = 0.02;
@@ -375,13 +375,12 @@ export class ThreeDioramaRenderer implements IRenderer {
 
   notifyPullComplete(groupIndex: number): void {
     this.overshootGroupIndex = groupIndex;
-    this.overshootTimerSec = 0.05; // Render-only 50 ms cubic-out overshoot (1.06 -> 1.00)
+    this.overshootTimerSec = 0.05;
   }
 
   notifySimEvent(ev: SimEvent, state: GameState): void {
     const px = state.px / SUB;
     const py = state.py / SUB;
-    // Sim Z cell gz=1 starts at pz/SUB = 1.0, which maps to world Z = 0.0 (flush anchor wall plane)
     const pz = state.pz / SUB - 1;
 
     switch (ev.type) {
@@ -435,14 +434,14 @@ export class ThreeDioramaRenderer implements IRenderer {
   }
 
   private updateCamera(state: GameState, meta: RenderFrameMeta, dtSec: number): void {
-    const targetYawDeg = PEEK_YAW_ANGLES[meta.peekIndex];
-    const k = Math.min(1, (dtSec / (PEEK_EASE_MS / 1000)) * 3.5);
-    this.currentYawDeg += (targetYawDeg - this.currentYawDeg) * k;
+    const k = Math.min(1, dtSec * 14);
+    this.currentYawDeg += (meta.cameraYawDeg - this.currentYawDeg) * k;
+    this.currentElDeg += (meta.cameraElDeg - this.currentElDeg) * k;
 
     const w = state.width;
     const h = state.height;
     const cx = w / 2;
-    const cy = h / 2 + 0.15;
+    const cy = h / 2 - 0.1;
     const cz = 1.25;
 
     const insets: SafeCorridorInsets = meta.insets;
@@ -452,15 +451,15 @@ export class ThreeDioramaRenderer implements IRenderer {
     const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
     const tanHalfFov = Math.tan(fovRad / 2);
 
-    // Frame both the sculpture AND the charming floating island edges cleanly
-    const fitH = Math.min(h + 3.4, 12.2);
-    const fitW = Math.min(w + 4.4, 14.5);
+    // Generous breathing room so left/right island trees & waterfalls never clip on narrow portrait screens
+    const fitH = Math.min(h + 4.2, 13.0);
+    const fitW = Math.min(w + 5.8, 15.6);
     const fracH = safeH / this.viewportH;
     const fracW = safeW / this.viewportW;
 
     const distH = fitH / (2 * tanHalfFov * fracH);
     const distW = fitW / (2 * tanHalfFov * this.camera.aspect * fracW);
-    const dist = Math.max(distH, distW, 13.5);
+    const dist = Math.max(distH, distW, 14.2);
 
     const offsetXFrac = (insets.right - insets.left) / (2 * this.viewportW);
     const offsetYFrac = (insets.bottom - insets.top) / (2 * this.viewportH);
@@ -474,7 +473,7 @@ export class ThreeDioramaRenderer implements IRenderer {
     if (h > 10) targetY = THREE.MathUtils.lerp(cy, state.py / SUB, 0.45) - offsetYFrac * visibleH;
 
     const yawRad = THREE.MathUtils.degToRad(this.currentYawDeg);
-    const elRad = THREE.MathUtils.degToRad(21);
+    const elRad = THREE.MathUtils.degToRad(this.currentElDeg);
 
     this.camera.position.set(
       targetX + Math.sin(yawRad) * Math.cos(elRad) * dist,
@@ -496,12 +495,10 @@ export class ThreeDioramaRenderer implements IRenderer {
       if (this.overshootTimerSec === 0) this.overshootGroupIndex = null;
     }
 
-    // 1. Update Floating Sky-Garden Island (waterfalls, clouds, bobbing mini-islets)
+    // 1. Update Floating Sky-Island (waterfalls, clouds, mist, mini-islets)
     this.islandHandles?.update(meta.elapsedSec);
 
-    // 2. Update Seamless Polyomino Sculptures, Bold Ink Outlines & Checkered Sunlit Tops
-    // Every block spans z_world in [-0.18, depth] so its front face sits at EXACT z_world = depth (0, 1, 2, 3),
-    // matching collision solid cells gz in [1..depth] (z_sim in [1, depth + 1) -> z_world in [0, depth)).
+    // 2. Update Seamless Glazed Ceramic Polyominoes & Checkered Tops (exact z_world = depth)
     for (let i = 0; i < this.groupVisuals.length; i++) {
       const gv = this.groupVisuals[i]!;
       const depth = this.getEffectiveGroupDepth(state, gv.groupIndex);
@@ -509,9 +506,7 @@ export class ThreeDioramaRenderer implements IRenderer {
 
       gv.bodyMesh.position.z = -backRecess;
       gv.bodyMesh.scale.set(1, 1, depth + backRecess);
-      // Ink ribbon was built at z = 1.006, so translate by (depth - 1.0) to sit flush on exact front face!
       gv.inkRibbon.position.z = depth - 1.0;
-      gv.studsGroup.position.z = depth;
 
       const isGrabbed = state.grabbedGroupIndex === gv.groupIndex;
       gv.grabRim.visible = isGrabbed;
@@ -543,7 +538,19 @@ export class ThreeDioramaRenderer implements IRenderer {
       vis.handlePivot.rotation.z = pressed ? -0.68 : 0.45;
     }
 
-    // 4. Update Chubby Frog/Sprout Mascot (z_world = z_sim - 1.0 aligns 1:1 with blocks & floor pavers)
+    // 4. Update Grounded Goal Pedestal — seated FLUSH at y = goalY directly on top of the goal block!
+    if (this.goalPedestal) {
+      const [gx, gy] = state.goal;
+      const goalBelowGi = gy > 0 ? (state.wallGroups[(gy - 1) * state.width + gx] ?? -1) : -1;
+      const goalDepth = goalBelowGi >= 0 ? this.getEffectiveGroupDepth(state, goalBelowGi) : 0;
+      // When goal block is at depth 0, pedestal perches flush on its top crest (z=0.0);
+      // as the block is pulled out (depth 1..3), pedestal rides cleanly centered on its pulled platform!
+      const goalZ = goalDepth > 0.25 ? Math.max(0.35, goalDepth - 0.5) : -0.05;
+      this.goalPedestal.root.position.set(gx + 0.5, gy, goalZ);
+      this.goalPedestal.update(meta.elapsedSec);
+    }
+
+    // 5. Update Chubby Frog/Sprout Mascot (exact z_world = z_sim - 1.0)
     let px = state.px / SUB;
     let py = state.py / SUB;
     let pz = state.pz / SUB - 1;
@@ -556,30 +563,11 @@ export class ThreeDioramaRenderer implements IRenderer {
     }
     this.mascot.update(state, px, py, pz, meta.elapsedSec, dtSec);
 
-    // 5. Update Glowing Kiln-Lantern & Orbiting Golden Fireflies
-    const [gx, gy] = state.goal;
-    const goalBelowGi = gy > 0 ? (state.wallGroups[(gy - 1) * state.width + gx] ?? -1) : -1;
-    const goalZ = goalBelowGi >= 0 ? Math.max(0.5, this.getEffectiveGroupDepth(state, goalBelowGi) - 0.5) : 0.5;
-    this.lanternRoot.position.set(
-      gx + 0.5,
-      gy + 0.14,
-      goalZ,
-    );
-    this.lanternPivot.rotation.z = Math.sin(meta.elapsedSec * 2.4) * 0.08;
-    this.lanternPivot.rotation.y = meta.elapsedSec * 0.65;
+    // 6. Ambient Biome Particles (sakura petals / snow / fireflies / sunlit motes) + Burst Particles
+    this.particles.tickAmbient(dtSec, state.width, state.height, this.currentTheme);
+    this.particles.update(dtSec, meta.elapsedSec);
 
-    for (let i = 0; i < this.fireflies.length; i++) {
-      const ff = this.fireflies[i]!;
-      const ang = meta.elapsedSec * (1.8 + i * 0.35) + i * 1.57;
-      ff.position.set(
-        Math.cos(ang) * 0.46,
-        0.38 + Math.sin(ang * 1.6) * 0.18,
-        Math.sin(ang) * 0.46,
-      );
-    }
-
-    // 6. Update Particles & Camera
-    this.particles.update(dtSec);
+    // 7. Camera & Render
     this.updateCamera(state, meta, dtSec);
     this.renderer.render(this.scene, this.camera);
   }

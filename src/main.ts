@@ -3,6 +3,7 @@ import { FIXED_DT, MAX_ACCUMULATOR } from './core/constants.ts';
 import { RewindBuffer, captureSnapshot, restoreSnapshot } from './core/rewind.ts';
 import { createInitialState, stepSimulation } from './core/sim.ts';
 import type { GameState, LevelData } from './core/types.ts';
+import { CameraDragController } from './input/cameraDrag.ts';
 import { InputManager } from './input/inputManager.ts';
 import { ProceduralAudioEngine } from './io/audio.ts';
 import { decodeBlueprintToLevel, encodeLevelToBlueprint } from './io/codec.ts';
@@ -26,6 +27,7 @@ async function bootstrap(): Promise<void> {
   const audio = new ProceduralAudioEngine();
   const haptics = new HapticsController();
   const input = new InputManager();
+  const cameraDrag = new CameraDragController();
   const rewind = new RewindBuffer();
 
   let renderer: IRenderer;
@@ -42,23 +44,20 @@ async function bootstrap(): Promise<void> {
   haptics.setEnabled(save.hapticsEnabled);
 
   let currentLevel: LevelData = CAMPAIGN_LEVELS[0]!;
+  let currentLevelIdx = 0;
   let state: GameState = createInitialState(currentLevel);
-  let peekIndex: -1 | 0 | 1 = 0;
   let paused = false;
   let rewindHoldTicks = 0;
 
   const hud = new ControlsOverlay(appRoot, {
     onJump: () => input.triggerJump(),
-    onGrabToggle: () => input.triggerGrabToggle(),
+    onGrabHeldChange: (held) => input.setGrabHeld(held),
     onUndo: () => {
       performUndo();
     },
     onRewindHeldChange: (held) => {
       input.setRewindHeld(held);
       if (!held) haptics.cancelContinuous();
-    },
-    onPeekDelta: (delta) => {
-      peekIndex = Math.max(-1, Math.min(1, peekIndex + delta)) as -1 | 0 | 1;
     },
     onRestart: () => {
       loadLevel(currentLevel);
@@ -78,6 +77,9 @@ async function bootstrap(): Promise<void> {
       const idx = CAMPAIGN_LEVELS.findIndex((l) => l.id === currentLevel.id);
       const next = CAMPAIGN_LEVELS[(idx + 1) % CAMPAIGN_LEVELS.length]!;
       loadLevel(next);
+    },
+    onThemeOverride: (theme) => {
+      renderer.setThemeOverride?.(theme);
     },
     onExportBlueprint: async () => {
       const code = await encodeLevelToBlueprint(currentLevel);
@@ -103,17 +105,19 @@ async function bootstrap(): Promise<void> {
   hud.setMutedVisual(save.muted);
   input.attach(hud.stickZone);
   input.stick.setVisualListener((s) => hud.updateStickVisual(s));
+  cameraDrag.attach(viewport);
 
   function loadLevel(level: LevelData): void {
     currentLevel = level;
+    currentLevelIdx = CAMPAIGN_LEVELS.findIndex((l) => l.id === level.id);
     state = createInitialState(level);
-    peekIndex = 0;
+    cameraDrag.reset();
     rewind.clear();
     rewind.commitIfChanged(captureSnapshot(state));
     renderer.loadLevel(level, state);
     hud.hideWin();
-    hud.updateHud(state, peekIndex);
-    if (CAMPAIGN_LEVELS.some((l) => l.id === level.id)) {
+    hud.updateHud(state, currentLevelIdx);
+    if (currentLevelIdx >= 0) {
       save.lastLevelId = level.id;
       void persistSaveData(save);
     }
@@ -131,7 +135,6 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  // Boot from #L= URL hash if present, else last saved campaign level
   async function loadInitialFromHashOrSave(): Promise<void> {
     const hash = window.location.hash;
     if (hash && hash.startsWith('#L=')) {
@@ -174,11 +177,9 @@ async function bootstrap(): Promise<void> {
     onDismissOverlay: () => hud.dismissAnyOverlay(),
   });
 
-  // Unlock Web Audio on any first pointer/keyboard interaction
   window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
   window.addEventListener('keydown', () => audio.unlock(), { once: true });
 
-  // Fixed-timestep 60 Hz simulation + rAF render loop
   let accumulator = 0;
   let lastTime = performance.now();
   const startTime = lastTime;
@@ -196,7 +197,7 @@ async function bootstrap(): Promise<void> {
       const unified = input.poll(state.tick);
 
       if (unified.peekDelta !== 0) {
-        peekIndex = Math.max(-1, Math.min(1, peekIndex + unified.peekDelta)) as -1 | 0 | 1;
+        cameraDrag.nudgeYaw(unified.peekDelta);
       }
       if (unified.restartPressed) {
         loadLevel(currentLevel);
@@ -267,25 +268,25 @@ async function bootstrap(): Promise<void> {
             audio.play('win', 0.95);
             haptics.trigger('win');
             const prev = save.progress[currentLevel.id];
-            const best = prev?.bestMoves != null ? Math.min(prev.bestMoves, ev.moveCount) : ev.moveCount;
             save.progress[currentLevel.id] = {
               solved: true,
-              bestMoves: best,
+              bestMoves: prev?.bestMoves ?? ev.moveCount,
               parCleared: Boolean(prev?.parCleared || ev.moveCount <= ev.parMoves),
             };
             void persistSaveData(save);
             hud.renderLevelDrawer(CAMPAIGN_LEVELS, currentLevel.id, save);
-            hud.showWin(ev.moveCount, ev.parMoves);
+            hud.showWin(currentLevel.title);
             break;
           }
         }
       }
     }
 
-    hud.updateHud(state, peekIndex);
+    hud.updateHud(state, currentLevelIdx);
     renderer.render(state, {
       alpha: accumulator / FIXED_DT,
-      peekIndex,
+      cameraYawDeg: cameraDrag.targetYawDeg,
+      cameraElDeg: cameraDrag.targetElDeg,
       elapsedSec: (now - startTime) / 1000,
       insets: hud.getSafeCorridorInsets(),
     });

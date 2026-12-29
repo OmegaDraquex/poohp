@@ -16,7 +16,7 @@ function idleInput(tick: number, partial?: Partial<InputFrame>): InputFrame {
     moveX: 0,
     moveZ: 0,
     jumpPressed: false,
-    grabTogglePressed: false,
+    grabHeld: false,
     undoPressed: false,
     rewindHeld: false,
     ...partial,

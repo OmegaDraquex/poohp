@@ -55,6 +55,7 @@ export function createInitialState(level: LevelData): GameState {
   return {
     levelId: level.id,
     title: level.title,
+    theme: level.theme ?? 'default',
     width: level.width,
     height: level.height,
     parMoves: level.parMoves,
@@ -77,6 +78,7 @@ export function createInitialState(level: LevelData): GameState {
     coyoteTicks: 0,
     jumpBufferTicks: 0,
     grabDebounceTicks: 0,
+    grabReleaseRequired: false,
     footstepCooldown: 0,
     grabbedGroupIndex: null,
     grabPullAxis: null,
@@ -308,6 +310,7 @@ export function stepSimulation(state: GameState, input: InputFrame): SimEvent[] 
 
   if (state.grabDebounceTicks > 0) state.grabDebounceTicks--;
   if (state.footstepCooldown > 0) state.footstepCooldown--;
+  if (!input.grabHeld) state.grabReleaseRequired = false;
 
   // 1. Active fixed-tick step animations (PullStep / PushStep / SideStep)
   if (state.activeStep !== null) {
@@ -323,7 +326,6 @@ export function stepSimulation(state: GameState, input: InputFrame): SimEvent[] 
       state.moveCount++;
       state.geometryChangedThisTick = true;
       state.activeStep = null;
-      state.fsm = 'GrabIdle';
 
       if (step.deltaDepth > 0) {
         events.push({ type: 'PullComplete', groupId: g.id, newDepth: g.depth });
@@ -331,13 +333,17 @@ export function stepSimulation(state: GameState, input: InputFrame): SimEvent[] 
         events.push({ type: 'PushComplete', groupId: g.id, newDepth: g.depth });
       }
 
-      // If after side-push the block is now flush (depth=0) and player is at gz > 1, auto-release grab
+      // If player released GRAB mid-step, or side-pushed block out of reach, release cleanly
       const gzNow = Math.floor(state.pz / SUB);
-      if (state.grabPullAxis && state.grabPullAxis[0] !== 0 && g.depth === 0 && gzNow > 1) {
+      const outOfSideReach =
+        state.grabPullAxis !== null && state.grabPullAxis[0] !== 0 && g.depth === 0 && gzNow > 1;
+      if (!input.grabHeld || outOfSideReach) {
         state.grabbedGroupIndex = null;
         state.grabPullAxis = null;
         state.fsm = 'Idle';
         events.push({ type: 'GrabRelease' });
+      } else {
+        state.fsm = 'GrabIdle';
       }
 
       checkSwitches(state, events);
@@ -346,7 +352,7 @@ export function stepSimulation(state: GameState, input: InputFrame): SimEvent[] 
     return events;
   }
 
-  // 2. GrabIdle state
+  // 2. GrabIdle state (Hold-to-Grab: stays latched while grabHeld is true)
   if (state.fsm === 'GrabIdle') {
     // Auto-release if ground support lost
     if (!hasGroundSupport(state, state.px, state.py, state.pz)) {
@@ -359,8 +365,8 @@ export function stepSimulation(state: GameState, input: InputFrame): SimEvent[] 
       return events;
     }
 
-    // Explicit release via grab button (never blocked by debounce)
-    if (input.grabTogglePressed) {
+    // Immediate release when GRAB is no longer held
+    if (!input.grabHeld) {
       state.grabbedGroupIndex = null;
       state.grabPullAxis = null;
       state.grabDebounceTicks = GRAB_REENTRY_DEBOUNCE_TICKS;
@@ -369,11 +375,12 @@ export function stepSimulation(state: GameState, input: InputFrame): SimEvent[] 
       return events;
     }
 
-    // Fresh JumpPressed inside GrabIdle: same-tick auto-release + Jump (bypasses 80 ms debounce)
+    // Fresh JumpPressed while holding GRAB: same-tick auto-release + Jump
     if (input.jumpPressed) {
       state.grabbedGroupIndex = null;
       state.grabPullAxis = null;
       state.grabDebounceTicks = 0;
+      state.grabReleaseRequired = true;
       events.push({ type: 'GrabRelease' });
       launchJump(state, events);
       return events;
@@ -382,8 +389,25 @@ export function stepSimulation(state: GameState, input: InputFrame): SimEvent[] 
     // Pull or Push along locked grabPullAxis
     if (input.moveZ !== 0) {
       tryStartPullOrPush(state, input.moveZ, events);
+      return events;
     }
-    return events;
+
+    // Simultaneous move + hold: steering laterally (or away from a side-grab) releases smoothly into Walk
+    // so you can hold GRAB while sliding along the puzzle to grab the next block!
+    const wantsLateralReposition =
+      input.moveX !== 0 &&
+      (state.grabPullAxis === null ||
+        state.grabPullAxis[0] === 0 ||
+        input.moveX === -state.grabPullAxis[0]);
+    if (wantsLateralReposition) {
+      state.grabbedGroupIndex = null;
+      state.grabPullAxis = null;
+      state.fsm = 'Walk';
+      events.push({ type: 'GrabRelease' });
+      // Fall through to free movement below so movement starts immediately on the same tick!
+    } else {
+      return events;
+    }
   }
 
   // 3. Free movement / airborne states (Idle, Walk, JumpAscend, JumpDescend)
@@ -393,23 +417,35 @@ export function stepSimulation(state: GameState, input: InputFrame): SimEvent[] 
     state.jumpBufferTicks--;
   }
 
-  // Grab latch attempt when grounded
-  if (input.grabTogglePressed && state.grounded && state.grabDebounceTicks === 0) {
+  // Hold-to-Grab auto-latch when grounded and touching a grabbable block
+  // Allows simultaneous move + hold: only latches when not actively sliding away horizontally.
+  if (
+    input.grabHeld &&
+    !state.grabReleaseRequired &&
+    state.grounded &&
+    state.grabDebounceTicks === 0
+  ) {
     const target = findGrabTarget(state);
     if (target) {
-      const gx = Math.floor(state.px / SUB);
-      const gz = Math.floor(state.pz / SUB);
-      state.px = gx * SUB + HALF_SUB;
-      state.pz = gz * SUB + HALF_SUB;
-      state.facingX = target.axis[0];
-      state.facingZ = target.axis[1];
-      state.grabbedGroupIndex = target.groupIndex;
-      state.grabPullAxis = target.axis;
-      state.grabDebounceTicks = GRAB_REENTRY_DEBOUNCE_TICKS;
-      state.jumpBufferTicks = 0;
-      state.fsm = 'GrabIdle';
-      events.push({ type: 'GrabLatch', groupId: target.groupId });
-      return events;
+      const slidingLaterally =
+        input.moveX !== 0 && (!target.isSideGrab || input.moveX !== target.axis[0]);
+      if (!slidingLaterally) {
+        const gx = Math.floor(state.px / SUB);
+        const gz = Math.floor(state.pz / SUB);
+        state.px = gx * SUB + HALF_SUB;
+        state.pz = gz * SUB + HALF_SUB;
+        state.facingX = target.axis[0];
+        state.facingZ = target.axis[1];
+        state.grabbedGroupIndex = target.groupIndex;
+        state.grabPullAxis = target.axis;
+        state.jumpBufferTicks = 0;
+        state.fsm = 'GrabIdle';
+        events.push({ type: 'GrabLatch', groupId: target.groupId });
+        if (input.moveZ !== 0) {
+          tryStartPullOrPush(state, input.moveZ, events);
+        }
+        return events;
+      }
     }
   }
 

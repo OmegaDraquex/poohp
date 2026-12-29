@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  PULL_STEP_TICKS,
-  SUB,
-} from '../../src/core/constants.ts';
+import { PULL_STEP_TICKS, SUB } from '../../src/core/constants.ts';
 import { parseAsciiLevel } from '../../src/core/levelLoader.ts';
 import { createInitialState, stepSimulation } from '../../src/core/sim.ts';
 import type { InputFrame } from '../../src/core/types.ts';
@@ -13,14 +10,14 @@ function inp(tick: number, partial?: Partial<InputFrame>): InputFrame {
     moveX: 0,
     moveZ: 0,
     jumpPressed: false,
-    grabTogglePressed: false,
+    grabHeld: false,
     undoPressed: false,
     rewindHeld: false,
     ...partial,
   };
 }
 
-describe('Grab FSM, Flush z=0 Wall Grab, Self-Foot Guard & SwitchEject', () => {
+describe('Hold-to-Grab FSM, Simultaneous Move+Hold, Flush z=0, Self-Foot Guard & SwitchEject', () => {
   const level = parseAsciiLevel({
     id: 'grab_test',
     title: 'Grab Test',
@@ -34,63 +31,82 @@ describe('Grab FSM, Flush z=0 Wall Grab, Self-Foot Guard & SwitchEject', () => {
     ],
   });
 
-  it('grabs flush z=0 wall blocks via wallGroups and pulls out to d=1 in 10 ticks', () => {
+  it('auto-latches flush z=0 wall blocks while grabHeld, pulls to d=1 in 10 ticks, and releases on unhold', () => {
     const state = createInitialState(level);
     expect(state.groups[0]!.depth).toBe(0);
 
-    // Latch flush z=0 block
-    const latchEvents = stepSimulation(state, inp(1, { grabTogglePressed: true }));
+    // Hold GRAB to latch flush z=0 block
+    const latchEvents = stepSimulation(state, inp(1, { grabHeld: true }));
     expect(latchEvents.some((e) => e.type === 'GrabLatch')).toBe(true);
     expect(state.fsm).toBe('GrabIdle');
     expect(state.grabPullAxis).toEqual([0, -1]);
 
-    // Start PullStep (+Z)
-    stepSimulation(state, inp(2, { moveZ: 1 }));
+    // Pull while holding GRAB
+    stepSimulation(state, inp(2, { grabHeld: true, moveZ: 1 }));
     expect(state.fsm).toBe('PullStep');
 
-    // Complete PULL_STEP_TICKS (10 ticks)
     let pulled = false;
     for (let t = 3; t <= 2 + PULL_STEP_TICKS; t++) {
-      const ev = stepSimulation(state, inp(t));
+      const ev = stepSimulation(state, inp(t, { grabHeld: true }));
       if (ev.some((e) => e.type === 'PullComplete')) pulled = true;
     }
     expect(pulled).toBe(true);
     expect(state.groups[0]!.depth).toBe(1);
     expect(state.fsm).toBe('GrabIdle');
     expect(state.geometryChangedThisTick).toBe(true);
+
+    // Release GRAB -> immediate unlatch
+    const rel = stepSimulation(state, inp(20, { grabHeld: false }));
+    expect(rel.some((e) => e.type === 'GrabRelease')).toBe(true);
+    expect(state.fsm).toBe('Idle');
+    expect(state.grabbedGroupIndex).toBeNull();
   });
 
-  it('auto-releases grab and jumps on fresh jumpPressed in GrabIdle (bypassing debounce)', () => {
+  it('allows simultaneous lateral movement while holding GRAB and auto-latches when stopping/pulling', () => {
     const state = createInitialState(level);
-    stepSimulation(state, inp(1, { grabTogglePressed: true }));
+    const startX = state.px;
+
+    // Hold GRAB + move right simultaneously -> moves freely along X!
+    stepSimulation(state, inp(1, { grabHeld: true, moveX: 1 }));
+    expect(state.px).toBeGreaterThan(startX);
+    expect(state.fsm).toBe('Walk');
+
+    // Stop moving X while still holding GRAB + pull Z -> auto-latches and immediately begins PullStep!
+    const ev = stepSimulation(state, inp(2, { grabHeld: true, moveZ: 1 }));
+    expect(ev.some((e) => e.type === 'GrabLatch')).toBe(true);
+    expect(state.fsm).toBe('PullStep');
+  });
+
+  it('auto-releases grab and jumps on fresh jumpPressed while holding GRAB', () => {
+    const state = createInitialState(level);
+    stepSimulation(state, inp(1, { grabHeld: true }));
     expect(state.fsm).toBe('GrabIdle');
 
-    const ev = stepSimulation(state, inp(2, { jumpPressed: true }));
+    const ev = stepSimulation(state, inp(2, { grabHeld: true, jumpPressed: true }));
     expect(ev.some((e) => e.type === 'GrabRelease')).toBe(true);
     expect(ev.some((e) => e.type === 'Jump')).toBe(true);
     expect(state.fsm).toBe('JumpAscend');
     expect(state.grabbedGroupIndex).toBeNull();
-    expect(state.grabDebounceTicks).toBe(0);
   });
 
-  it('does NOT auto-release grab when jumpPressed is mashed during PullStep', () => {
+  it('releases cleanly at end of PullStep if GRAB was let go mid-step', () => {
     const state = createInitialState(level);
-    stepSimulation(state, inp(1, { grabTogglePressed: true }));
-    stepSimulation(state, inp(2, { moveZ: 1 }));
+    stepSimulation(state, inp(1, { grabHeld: true }));
+    stepSimulation(state, inp(2, { grabHeld: true, moveZ: 1 }));
     expect(state.fsm).toBe('PullStep');
 
-    // Press jump mid-pull (must NOT buffer an auto-release)
     for (let t = 3; t <= 2 + PULL_STEP_TICKS; t++) {
-      stepSimulation(state, inp(t, { jumpPressed: t === 6 }));
+      stepSimulation(state, inp(t, { grabHeld: false }));
     }
-    expect(state.fsm).toBe('GrabIdle');
-    expect(state.grabbedGroupIndex).not.toBeNull();
+    expect(state.groups[0]!.depth).toBe(1);
+    expect(state.fsm).toBe('Idle');
+    expect(state.grabbedGroupIndex).toBeNull();
   });
 
-  it('keeps grab latched on BlockedBump at depth 0 push', () => {
+  it('keeps grab latched on BlockedBump at depth 0 push while GRAB is held', () => {
     const state = createInitialState(level);
-    stepSimulation(state, inp(1, { grabTogglePressed: true }));
-    const ev = stepSimulation(state, inp(2, { moveZ: -1 }));
+    stepSimulation(state, inp(1, { grabHeld: true }));
+    const ev = stepSimulation(state, inp(2, { grabHeld: true, moveZ: -1 }));
     expect(ev.some((e) => e.type === 'BlockedBump')).toBe(true);
     expect(state.fsm).toBe('GrabIdle');
     expect(state.grabbedGroupIndex).not.toBeNull();
@@ -111,8 +127,7 @@ describe('Grab FSM, Flush z=0 Wall Grab, Self-Foot Guard & SwitchEject', () => {
       ],
     });
     const state = createInitialState(stackLevel);
-    // Standing on group 0 at (0, 1, 1), facing group 0 at (0, 1, 0) / (1, 1, 1)
-    const ev = stepSimulation(state, inp(1, { grabTogglePressed: true }));
+    const ev = stepSimulation(state, inp(1, { grabHeld: true }));
     expect(ev.some((e) => e.type === 'GrabLatch')).toBe(false);
     expect(state.fsm).toBe('Idle');
   });
@@ -133,12 +148,10 @@ describe('Grab FSM, Flush z=0 Wall Grab, Self-Foot Guard & SwitchEject', () => {
       ],
     });
     const state = createInitialState(swLevel);
-    // Player spawns on top of cell [0,0] (group 0) which has lever targeting group 1 right at player's elevation y=1!
     const ev = stepSimulation(state, inp(1));
     expect(ev.some((e) => e.type === 'SwitchActivated')).toBe(true);
     expect(state.groups.find((g) => g.id === 1)!.depth).toBe(3);
     expect(state.geometryChangedThisTick).toBe(true);
-    // Player should be safely ejected forward out of depth 3 (z >= 4)
     expect(Math.floor(state.pz / SUB)).toBe(4);
   });
 });

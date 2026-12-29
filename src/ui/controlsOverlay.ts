@@ -1,30 +1,25 @@
 import { UNDO_HOLD_REWIND_MS } from '../core/constants.ts';
-import type { GameState, LevelData } from '../core/types.ts';
+import type { BiomeId, GameState, LevelData } from '../core/types.ts';
 import type { StickState } from '../input/virtualStick.ts';
 import type { SaveData } from '../io/storage.ts';
+import { CAMPAIGN_CHAPTERS } from '../levels/campaign.ts';
 import type { SafeCorridorInsets } from '../render/renderer.ts';
 import { buildLevelCardSvg } from './levelCardQr.ts';
 
 export interface HudCallbacks {
   readonly onJump: () => void;
-  readonly onGrabToggle: () => void;
+  readonly onGrabHeldChange: (held: boolean) => void;
   readonly onUndo: () => void;
   readonly onRewindHeldChange: (held: boolean) => void;
-  readonly onPeekDelta: (delta: -1 | 1) => void;
   readonly onRestart: () => void;
   readonly onToggleMute: () => boolean;
   readonly onSelectLevel: (levelId: string) => void;
   readonly onNextLevel: () => void;
+  readonly onThemeOverride: (theme: BiomeId | null) => void;
   readonly onExportBlueprint: () => Promise<{ url: string; code: string }>;
   readonly onImportBlueprint: (code: string) => Promise<void>;
   readonly onFirstGesture: () => void;
 }
-
-const PEEK_LABELS: Record<-1 | 0 | 1, string> = {
-  [-1]: '-14°',
-  [0]: '+12°',
-  [1]: '+28°',
-};
 
 export class ControlsOverlay {
   readonly root: HTMLDivElement;
@@ -32,37 +27,44 @@ export class ControlsOverlay {
   private readonly stickHint: HTMLDivElement;
   private readonly stickRing: HTMLDivElement;
   private readonly stickKnob: HTMLDivElement;
+  private readonly levelNumEl: HTMLSpanElement;
   private readonly titleEl: HTMLSpanElement;
-  private readonly statsEl: HTMLSpanElement;
   private readonly grabBtn: HTMLButtonElement;
   private readonly muteMenuBtn: HTMLButtonElement;
-  private readonly peekLabel: HTMLSpanElement;
   private readonly menuPopover: HTMLDivElement;
 
   private readonly levelModal: HTMLDivElement;
+  private readonly chapterTabsEl: HTMLDivElement;
+  private readonly chapterSubEl: HTMLDivElement;
   private readonly levelGrid: HTMLDivElement;
   private readonly shareModal: HTMLDivElement;
   private readonly shareUrlInput: HTMLInputElement;
   private readonly importInput: HTMLInputElement;
   private readonly qrPreview: HTMLDivElement;
   private readonly winBanner: HTMLDivElement;
-  private readonly winStatsEl: HTMLParagraphElement;
+  private readonly winTitleEl: HTMLParagraphElement;
   private readonly toastEl: HTMLDivElement;
 
+  private grabPointerId: number | null = null;
   private rewindTimer: number | null = null;
   private toastTimer: number | null = null;
   private currentCardSvg = '';
   private currentLevelTitle = '';
   private currentParMoves = 5;
+  private activeChapterIdx = 0;
+  private activeThemeOverride: BiomeId | null = null;
+  private cachedLevels: ReadonlyArray<LevelData> = [];
+  private cachedCurrentId = '';
+  private cachedSave: SaveData | null = null;
 
   constructor(parent: HTMLElement, private readonly cb: HudCallbacks) {
     this.root = document.createElement('div');
     this.root.className = 'hud-root';
     this.root.innerHTML = `
       <div class="hud-top">
-        <div class="hud-title-card" data-action="levels" title="Select Level">
+        <div class="hud-title-card" data-action="levels" title="Select Level (250 Levels)">
+          <span class="hud-level-badge">#1</span>
           <span class="hud-level-name">Poohp</span>
-          <span class="hud-stats">0/5</span>
           <span style="font-size:10px;opacity:0.65;">&#9662;</span>
         </div>
         <div class="hud-pill-group">
@@ -72,7 +74,7 @@ export class ControlsOverlay {
           <button class="hud-btn icon-only" data-action="restart" title="Restart (R)" aria-label="Restart">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
           </button>
-          <button class="hud-btn icon-only" data-action="menu" title="More Options" aria-label="Menu">
+          <button class="hud-btn icon-only" data-action="menu" title="Menu & Themes" aria-label="Menu">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></svg>
           </button>
         </div>
@@ -80,25 +82,28 @@ export class ControlsOverlay {
 
       <div class="menu-popover">
         <button class="hud-btn" data-action="levels">
-          <span>&#9733;</span><span>All 15 Levels</span>
+          <span>&#9733;</span><span>250 Levels (5 Worlds)</span>
         </button>
         <button class="hud-btn" data-action="share">
           <span>&#9635;</span><span>Blueprint &amp; QR Card</span>
         </button>
         <button class="hud-btn" data-action="mute">
-          <span>&#128266;</span><span data-role="mute-label">Sound: On</span>
+          <span>&#128266;</span><span>Sound: On</span>
         </button>
-      </div>
-
-      <div class="peek-pill" title="Peek Camera (Q / E)">
-        <button data-action="peek-left" aria-label="Peek Left">&#9664;</button>
-        <span class="peek-angle">+12°</span>
-        <button data-action="peek-right" aria-label="Peek Right">&#9654;</button>
+        <div style="font-size:10px;font-weight:800;color:#696373;margin-top:2px;">WORLD THEME</div>
+        <div class="biome-picker">
+          <button class="biome-chip active" data-theme="auto">Auto</button>
+          <button class="biome-chip" data-theme="default">Meadow</button>
+          <button class="biome-chip" data-theme="beach">Beach</button>
+          <button class="biome-chip" data-theme="cherry">Sakura</button>
+          <button class="biome-chip" data-theme="winter">Winter</button>
+          <button class="biome-chip" data-theme="halloween">Spooky</button>
+        </div>
       </div>
 
       <div class="stick-zone">
         <div class="stick-hint">
-          <svg width="52" height="52" viewBox="0 0 52 52" fill="none" stroke="#26222E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45">
+          <svg width="52" height="52" viewBox="0 0 52 52" fill="none" stroke="#2B2533" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.48">
             <path d="M26 7l-4 5h8l-4-5zM26 45l-4-5h8l-4 5zM7 26l5-4v8l-5-4zM45 26l-5-4v8l5-4z"/>
             <circle cx="26" cy="26" r="5"/>
           </svg>
@@ -108,11 +113,11 @@ export class ControlsOverlay {
       <div class="stick-knob"></div>
 
       <div class="action-cluster">
-        <button class="action-btn btn-grab" data-action="grab">
+        <button class="action-btn btn-grab" data-action="grab" title="Hold to Grab & Pull (Shift / J / Z)">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
-          <span>GRAB</span>
+          <span>HOLD</span>
         </button>
-        <button class="action-btn btn-jump" data-action="jump">
+        <button class="action-btn btn-jump" data-action="jump" title="Jump (Space)">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>
           <span>JUMP</span>
         </button>
@@ -120,8 +125,8 @@ export class ControlsOverlay {
 
       <div class="win-banner">
         <div style="font-size:28px;margin-bottom:4px;">&#127775;</div>
-        <h3 style="margin:0 0 6px;color:#E85D38;font-size:20px;font-weight:900;">Lantern Reached!</h3>
-        <p class="win-stats" style="margin:0 0 14px;font-size:13px;font-weight:700;color:#696373;"></p>
+        <h3 style="margin:0 0 6px;color:#E85D38;font-size:20px;font-weight:900;">Island Cleared!</h3>
+        <p class="win-title" style="margin:0 0 14px;font-size:13px;font-weight:700;color:#696373;"></p>
         <div class="modal-row" style="justify-content:center;">
           <button class="hud-btn" data-action="win-replay">Replay</button>
           <button class="hud-btn primary" data-action="win-next">Next Island &rarr;</button>
@@ -131,9 +136,11 @@ export class ControlsOverlay {
       <div class="modal-backdrop" data-modal="levels">
         <div class="modal-card">
           <div class="modal-header">
-            <h3 class="modal-title">Sky-Garden Campaign</h3>
+            <h3 class="modal-title">250 Sky-Island Puzzles</h3>
             <button class="hud-btn icon-only" data-close="levels">&times;</button>
           </div>
+          <div class="chapter-tabs"></div>
+          <div class="chapter-sub"></div>
           <div class="level-grid"></div>
         </div>
       </div>
@@ -168,21 +175,22 @@ export class ControlsOverlay {
     this.stickHint = this.root.querySelector('.stick-hint')!;
     this.stickRing = this.root.querySelector('.stick-ring')!;
     this.stickKnob = this.root.querySelector('.stick-knob')!;
+    this.levelNumEl = this.root.querySelector('.hud-level-badge')!;
     this.titleEl = this.root.querySelector('.hud-level-name')!;
-    this.statsEl = this.root.querySelector('.hud-stats')!;
     this.grabBtn = this.root.querySelector('[data-action="grab"]')!;
     this.muteMenuBtn = this.root.querySelector('[data-action="mute"]')!;
-    this.peekLabel = this.root.querySelector('.peek-angle')!;
     this.menuPopover = this.root.querySelector('.menu-popover')!;
 
     this.levelModal = this.root.querySelector('[data-modal="levels"]')!;
+    this.chapterTabsEl = this.root.querySelector('.chapter-tabs')!;
+    this.chapterSubEl = this.root.querySelector('.chapter-sub')!;
     this.levelGrid = this.root.querySelector('.level-grid')!;
     this.shareModal = this.root.querySelector('[data-modal="share"]')!;
     this.shareUrlInput = this.root.querySelector('[data-role="share-url"]')!;
     this.importInput = this.root.querySelector('[data-role="import-code"]')!;
     this.qrPreview = this.root.querySelector('.qr-preview')!;
     this.winBanner = this.root.querySelector('.win-banner')!;
-    this.winStatsEl = this.root.querySelector('.win-stats')!;
+    this.winTitleEl = this.root.querySelector('.win-title')!;
     this.toastEl = this.root.querySelector('.toast')!;
 
     this.bindEvents();
@@ -191,6 +199,7 @@ export class ControlsOverlay {
   private bindEvents(): void {
     const unlock = () => this.cb.onFirstGesture();
 
+    // Jump instant pointerdown
     const jumpBtn = this.root.querySelector('[data-action="jump"]') as HTMLButtonElement;
     jumpBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -199,13 +208,26 @@ export class ControlsOverlay {
       this.cb.onJump();
     });
 
+    // Hold-to-Grab with independent pointer capture (simultaneous multitouch with virtual stick!)
+    const releaseGrab = (e: PointerEvent) => {
+      if (this.grabPointerId !== e.pointerId) return;
+      this.grabPointerId = null;
+      this.grabBtn.classList.remove('holding');
+      this.cb.onGrabHeldChange(false);
+    };
     this.grabBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       unlock();
       this.menuPopover.classList.remove('open');
-      this.cb.onGrabToggle();
+      this.grabPointerId = e.pointerId;
+      this.grabBtn.setPointerCapture(e.pointerId);
+      this.grabBtn.classList.add('holding');
+      this.cb.onGrabHeldChange(true);
     });
+    this.grabBtn.addEventListener('pointerup', releaseGrab);
+    this.grabBtn.addEventListener('pointercancel', releaseGrab);
 
+    // Undo tap / Hold >= 350 ms continuous Rewind
     const undoBtn = this.root.querySelector('[data-action="undo"]') as HTMLButtonElement;
     const endRewind = () => {
       if (this.rewindTimer !== null) {
@@ -229,10 +251,21 @@ export class ControlsOverlay {
 
     this.root.addEventListener('click', (e) => {
       unlock();
-      const target = (e.target as HTMLElement).closest('[data-action], [data-close]') as HTMLElement | null;
+      const target = (e.target as HTMLElement).closest('[data-action], [data-close], [data-theme]') as HTMLElement | null;
       if (!target) {
         if (e.target === this.levelModal) this.levelModal.classList.remove('open');
         if (e.target === this.shareModal) this.shareModal.classList.remove('open');
+        this.menuPopover.classList.remove('open');
+        return;
+      }
+
+      const themeAttr = target.getAttribute('data-theme');
+      if (themeAttr) {
+        this.activeThemeOverride = themeAttr === 'auto' ? null : (themeAttr as BiomeId);
+        this.root.querySelectorAll('.biome-chip').forEach((chip) => {
+          chip.classList.toggle('active', chip.getAttribute('data-theme') === themeAttr);
+        });
+        this.cb.onThemeOverride(this.activeThemeOverride);
         this.menuPopover.classList.remove('open');
         return;
       }
@@ -251,13 +284,7 @@ export class ControlsOverlay {
           this.menuPopover.classList.toggle('open');
           break;
         case 'levels':
-          this.levelModal.classList.add('open');
-          break;
-        case 'peek-left':
-          this.cb.onPeekDelta(-1);
-          break;
-        case 'peek-right':
-          this.cb.onPeekDelta(1);
+          this.openLevelDrawerToCurrentChapter();
           break;
         case 'restart':
         case 'win-replay':
@@ -297,6 +324,15 @@ export class ControlsOverlay {
         }
       }
     });
+  }
+
+  private openLevelDrawerToCurrentChapter(): void {
+    const idx = this.cachedLevels.findIndex((l) => l.id === this.cachedCurrentId);
+    if (idx >= 0) {
+      this.activeChapterIdx = Math.min(CAMPAIGN_CHAPTERS.length - 1, Math.floor(idx / 50));
+    }
+    this.paintLevelDrawer();
+    this.levelModal.classList.add('open');
   }
 
   private async openShareModal(): Promise<void> {
@@ -346,30 +382,58 @@ export class ControlsOverlay {
     this.stickKnob.style.top = `${s.knobY}px`;
   }
 
-  updateHud(state: GameState, peekIndex: -1 | 0 | 1): void {
+  updateHud(state: GameState, levelIndex: number): void {
     this.currentLevelTitle = state.title;
     this.currentParMoves = state.parMoves;
+    this.levelNumEl.textContent = levelIndex >= 0 ? `#${levelIndex + 1}` : 'QR';
     this.titleEl.textContent = state.title;
-    this.statsEl.textContent = `${state.moveCount}/${state.parMoves}`;
-    this.peekLabel.textContent = PEEK_LABELS[peekIndex];
     const isLatched = state.grabbedGroupIndex !== null;
     this.grabBtn.classList.toggle('latched', isLatched);
   }
 
   renderLevelDrawer(levels: ReadonlyArray<LevelData>, currentId: string, save: SaveData): void {
-    this.levelGrid.innerHTML = '';
-    levels.forEach((lvl, idx) => {
-      const prog = save.progress[lvl.id];
+    this.cachedLevels = levels;
+    this.cachedCurrentId = currentId;
+    this.cachedSave = save;
+    if (this.levelModal.classList.contains('open')) {
+      this.paintLevelDrawer();
+    }
+  }
+
+  private paintLevelDrawer(): void {
+    if (!this.cachedSave) return;
+    const save = this.cachedSave;
+
+    this.chapterTabsEl.innerHTML = '';
+    CAMPAIGN_CHAPTERS.forEach((ch, ci) => {
       const btn = document.createElement('button');
-      btn.className = `level-tile${lvl.id === currentId ? ' current' : ''}`;
-      const badge = prog?.parCleared
-        ? '<span class="badge-par">&#9733; Par</span>'
-        : prog?.solved
-          ? '<span class="badge-done">&#10003;</span>'
-          : '';
+      btn.className = `chapter-tab${ci === this.activeChapterIdx ? ' active' : ''}`;
+      btn.textContent = ch.label;
+      btn.addEventListener('click', () => {
+        this.activeChapterIdx = ci;
+        this.paintLevelDrawer();
+      });
+      this.chapterTabsEl.appendChild(btn);
+    });
+
+    const chapter = CAMPAIGN_CHAPTERS[this.activeChapterIdx]!;
+    const slice = this.cachedLevels.slice(chapter.startIndex, chapter.startIndex + chapter.count);
+    const solvedCount = slice.filter((l) => save.progress[l.id]?.solved).length;
+    this.chapterSubEl.innerHTML = `
+      <span>Levels ${chapter.startIndex + 1}–${chapter.startIndex + slice.length}</span>
+      <span>&#9733; ${solvedCount} / ${slice.length} Cleared</span>
+    `;
+
+    this.levelGrid.innerHTML = '';
+    slice.forEach((lvl, offset) => {
+      const num = chapter.startIndex + offset + 1;
+      const solved = Boolean(save.progress[lvl.id]?.solved);
+      const btn = document.createElement('button');
+      btn.className = `level-tile${lvl.id === this.cachedCurrentId ? ' current' : ''}${solved ? ' solved' : ''}`;
+      btn.title = lvl.title;
       btn.innerHTML = `
-        <div class="level-tile-num"><span>#${idx + 1}</span>${badge}</div>
-        <div class="level-tile-name">${lvl.title}</div>
+        <span class="level-tile-num">${num}</span>
+        <span class="badge-done">${solved ? '&#9733;' : '&nbsp;'}</span>
       `;
       btn.addEventListener('click', () => {
         this.levelModal.classList.remove('open');
@@ -379,11 +443,8 @@ export class ControlsOverlay {
     });
   }
 
-  showWin(moveCount: number, parMoves: number): void {
-    const parHit = moveCount <= parMoves;
-    this.winStatsEl.textContent = parHit
-      ? `Solved in ${moveCount} moves (Par ${parMoves} ★)!`
-      : `Solved in ${moveCount} moves (Par ${parMoves})`;
+  showWin(levelTitle: string): void {
+    this.winTitleEl.textContent = `${levelTitle} complete!`;
     this.winBanner.classList.add('open');
   }
 
@@ -424,8 +485,8 @@ export class ControlsOverlay {
     const w = window.innerWidth;
     const h = window.innerHeight;
     if (w >= h) {
-      return { left: 140, right: 132, top: 64, bottom: 14 };
+      return { left: 140, right: 132, top: 60, bottom: 14 };
     }
-    return { left: 16, right: 16, top: 64, bottom: 196 };
+    return { left: 16, right: 16, top: 62, bottom: 172 };
   }
 }

@@ -19,7 +19,7 @@ export interface SaveData {
 }
 
 const DEFAULT_SAVE: SaveData = {
-  lastLevelId: 'lvl_01',
+  lastLevelId: 'lvl_001',
   muted: false,
   hapticsEnabled: true,
   progress: {},

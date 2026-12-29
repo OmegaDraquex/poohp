@@ -2,7 +2,7 @@ export interface GamepadSnapshot {
   moveX: -1 | 0 | 1;
   moveZ: -1 | 0 | 1;
   jumpPressed: boolean;
-  grabTogglePressed: boolean;
+  grabHeld: boolean;
   undoPressed: boolean;
   rewindHeld: boolean;
   peekDelta: -1 | 0 | 1;
@@ -13,7 +13,6 @@ const DEADZONE = 0.35;
 /** W3C Standard Gamepad API polling. */
 export class GamepadInput {
   private prevJump = false;
-  private prevGrab = false;
   private prevUndo = false;
   private prevL1 = false;
   private prevR1 = false;
@@ -24,7 +23,6 @@ export class GamepadInput {
 
     if (!pad) {
       this.prevJump = false;
-      this.prevGrab = false;
       this.prevUndo = false;
       this.prevL1 = false;
       this.prevR1 = false;
@@ -32,7 +30,7 @@ export class GamepadInput {
         moveX: 0,
         moveZ: 0,
         jumpPressed: false,
-        grabTogglePressed: false,
+        grabHeld: false,
         undoPressed: false,
         rewindHeld: false,
         peekDelta: 0,
@@ -51,8 +49,11 @@ export class GamepadInput {
     const moveZ: -1 | 0 | 1 =
       dUp || axY < -DEADZONE ? -1 : dDown || axY > DEADZONE ? 1 : 0;
 
-    const jumpDown = pad.buttons[0]?.pressed ?? false; // A / Cross
-    const grabDown = (pad.buttons[1]?.pressed ?? false) || (pad.buttons[2]?.pressed ?? false) || (pad.buttons[7]?.pressed ?? false);
+    const jumpDown = pad.buttons[0]?.pressed ?? false;
+    const grabDown =
+      (pad.buttons[1]?.pressed ?? false) ||
+      (pad.buttons[2]?.pressed ?? false) ||
+      (pad.buttons[7]?.pressed ?? false);
     const undoDown = (pad.buttons[3]?.pressed ?? false) || (pad.buttons[6]?.pressed ?? false);
     const l1Down = pad.buttons[4]?.pressed ?? false;
     const r1Down = pad.buttons[5]?.pressed ?? false;
@@ -61,14 +62,13 @@ export class GamepadInput {
       moveX,
       moveZ,
       jumpPressed: jumpDown && !this.prevJump,
-      grabTogglePressed: grabDown && !this.prevGrab,
+      grabHeld: grabDown,
       undoPressed: undoDown && !this.prevUndo,
       rewindHeld: undoDown,
       peekDelta: l1Down && !this.prevL1 ? -1 : r1Down && !this.prevR1 ? 1 : 0,
     };
 
     this.prevJump = jumpDown;
-    this.prevGrab = grabDown;
     this.prevUndo = undoDown;
     this.prevL1 = l1Down;
     this.prevR1 = r1Down;

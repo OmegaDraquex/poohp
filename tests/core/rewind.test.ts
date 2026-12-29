@@ -42,7 +42,7 @@ describe('Atomic-Diff Rewind & 10,000-Tick Randomized Fuzz Invariants', () => {
         moveX: r < 0.25 ? -1 : r < 0.5 ? 1 : 0,
         moveZ: rand() < 0.35 ? 1 : rand() < 0.7 ? -1 : 0,
         jumpPressed: rand() < 0.08,
-        grabTogglePressed: rand() < 0.12,
+        grabHeld: rand() < 0.35,
         undoPressed: false,
         rewindHeld: false,
       };

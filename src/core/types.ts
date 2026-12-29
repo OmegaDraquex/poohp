@@ -2,6 +2,8 @@
 
 export type DepthLayer = 0 | 1 | 2 | 3;
 
+export type BiomeId = 'default' | 'beach' | 'cherry' | 'winter' | 'halloween';
+
 export type CardinalDir =
   | readonly [-1, 0]
   | readonly [1, 0]
@@ -47,11 +49,12 @@ export interface SwitchSpec {
 export interface LevelData {
   readonly id: string;
   readonly title: string;
+  readonly theme?: BiomeId;
   readonly width: number;
   readonly height: number;
   readonly parMoves: number;
   readonly spawn: readonly [number, number, number]; // [gx, gy, gz]
-  readonly goal: readonly [number, number]; // [gx, gy] cell where the kiln-lantern hangs
+  readonly goal: readonly [number, number]; // [gx, gy] cell where the grounded Goal Pedestal rests
   readonly groups: ReadonlyArray<{
     readonly id: number;
     readonly colorIndex: number;
@@ -96,7 +99,7 @@ export interface InputFrame {
   readonly moveX: -1 | 0 | 1;
   readonly moveZ: -1 | 0 | 1;
   readonly jumpPressed: boolean;
-  readonly grabTogglePressed: boolean;
+  readonly grabHeld: boolean;
   readonly undoPressed: boolean;
   readonly rewindHeld: boolean;
 }
@@ -116,6 +119,7 @@ export type SimEvent =
 export interface GameState {
   readonly levelId: string;
   readonly title: string;
+  readonly theme: BiomeId;
   readonly width: number;
   readonly height: number;
   readonly parMoves: number;
@@ -145,6 +149,7 @@ export interface GameState {
   coyoteTicks: number;
   jumpBufferTicks: number;
   grabDebounceTicks: number;
+  grabReleaseRequired: boolean;
   footstepCooldown: number;
 
   grabbedGroupIndex: number | null;

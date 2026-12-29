@@ -1,6 +1,8 @@
-// Single-draw-call InstancedMesh particle pool for dust puffs, lever sparkles, and win confetti.
+// Single-draw-call InstancedMesh particle pool:
+// Dust puffs, lever sparkles, win confetti, AND ambient biome particles (sakura petals, snow, fireflies).
 
 import * as THREE from 'three';
+import type { BiomePalette } from './themes.ts';
 
 interface Particle {
   active: boolean;
@@ -14,14 +16,16 @@ interface Particle {
   life: number;
   size: number;
   gravity: number;
+  sway: number;
 }
 
-const MAX_PARTICLES = 72;
+const MAX_PARTICLES = 108;
 
 export class ParticlePool {
   readonly mesh: THREE.InstancedMesh;
   private readonly items: Particle[] = [];
   private cursor = 0;
+  private ambientTimer = 0;
   private readonly tmpMat = new THREE.Matrix4();
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
@@ -29,7 +33,7 @@ export class ParticlePool {
   private readonly tmpColor = new THREE.Color();
 
   constructor() {
-    const geo = new THREE.SphereGeometry(0.14, 7, 6);
+    const geo = new THREE.SphereGeometry(0.13, 7, 6);
     const mat = new THREE.MeshBasicMaterial({ color: '#FFFFFF' });
     this.mesh = new THREE.InstancedMesh(geo, mat, MAX_PARTICLES);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -48,6 +52,7 @@ export class ParticlePool {
         life: 0.5,
         size: 0.001,
         gravity: 0,
+        sway: 0,
       });
       this.tmpPos.set(0, -100, 0);
       this.tmpScale.setScalar(0.0001);
@@ -70,6 +75,7 @@ export class ParticlePool {
     size: number,
     colorHex: string,
     gravity = 0,
+    sway = 0,
   ): void {
     const idx = this.cursor;
     this.cursor = (this.cursor + 1) % MAX_PARTICLES;
@@ -85,6 +91,7 @@ export class ParticlePool {
     p.life = life;
     p.size = size;
     p.gravity = gravity;
+    p.sway = sway;
     this.mesh.setColorAt(idx, this.tmpColor.set(colorHex));
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
@@ -147,7 +154,78 @@ export class ParticlePool {
     }
   }
 
-  update(dtSec: number): void {
+  tickAmbient(dtSec: number, levelWidth: number, levelHeight: number, theme: BiomePalette): void {
+    if (theme.ambientParticle === 'none') return;
+    const interval =
+      theme.ambientParticle === 'snow' || theme.ambientParticle === 'petals' ? 0.14 : 0.35;
+    this.ambientTimer += dtSec;
+    if (this.ambientTimer < interval) return;
+    this.ambientTimer = 0;
+
+    const x = -2.2 + Math.random() * (levelWidth + 4.4);
+    const z = -1.5 + Math.random() * 6.5;
+
+    if (theme.ambientParticle === 'petals') {
+      this.spawn(
+        x,
+        levelHeight + 3.2,
+        z,
+        -0.55 - Math.random() * 0.45,
+        -0.75 - Math.random() * 0.35,
+        0.15,
+        4.6,
+        0.48 + Math.random() * 0.25,
+        Math.random() < 0.5 ? '#FAD0E0' : '#F4A9C4',
+        0,
+        1.1,
+      );
+    } else if (theme.ambientParticle === 'snow') {
+      this.spawn(
+        x,
+        levelHeight + 3.5,
+        z,
+        -0.25 + Math.random() * 0.5,
+        -0.85 - Math.random() * 0.45,
+        0.05,
+        4.8,
+        0.42 + Math.random() * 0.24,
+        '#FFFFFF',
+        0,
+        0.7,
+      );
+    } else if (theme.ambientParticle === 'fireflies') {
+      this.spawn(
+        x,
+        0.4 + Math.random() * (levelHeight + 1.2),
+        z,
+        (Math.random() - 0.5) * 0.4,
+        0.25 + Math.random() * 0.3,
+        (Math.random() - 0.5) * 0.4,
+        3.2,
+        0.34,
+        '#FFE47A',
+        0,
+        0.8,
+      );
+    } else {
+      // Gentle sunlit pollen motes
+      this.spawn(
+        x,
+        0.6 + Math.random() * (levelHeight + 1.5),
+        z,
+        0.18,
+        0.15,
+        0.05,
+        3.6,
+        0.26,
+        theme.ambientParticleColor,
+        0,
+        0.5,
+      );
+    }
+  }
+
+  update(dtSec: number, elapsedSec: number): void {
     let anyDirty = false;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const p = this.items[i]!;
@@ -164,12 +242,12 @@ export class ParticlePool {
       }
 
       p.vy += p.gravity * dtSec;
-      p.x += p.vx * dtSec;
+      p.x += (p.vx + Math.sin(elapsedSec * 2.4 + i) * p.sway * 0.45) * dtSec;
       p.y += p.vy * dtSec;
       p.z += p.vz * dtSec;
 
       const t = p.age / p.life;
-      const s = p.size * (t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8);
+      const s = p.size * (t < 0.18 ? t / 0.18 : 1 - (t - 0.18) / 0.82);
       this.tmpPos.set(p.x, p.y, p.z);
       this.tmpScale.setScalar(Math.max(0.001, s));
       this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);

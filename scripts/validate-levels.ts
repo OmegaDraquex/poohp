@@ -1,43 +1,30 @@
 import { solveLevelBfs } from '../src/core/solver.ts';
-import { STARTER_LEVELS } from '../src/levels/starterLevels.ts';
-import type { LevelData } from '../src/core/types.ts';
+import { CAMPAIGN_LEVELS } from '../src/levels/campaign.ts';
 
-async function loadLevels(): Promise<ReadonlyArray<LevelData>> {
-  try {
-    const mod = await import('../src/levels/campaign.ts');
-    if (Array.isArray(mod.CAMPAIGN_LEVELS) && mod.CAMPAIGN_LEVELS.length > 0) {
-      return mod.CAMPAIGN_LEVELS;
-    }
-  } catch {
-    // Campaign is authored in Milestone 4; fall back to starter levels during Milestones 1-3.
-  }
-  return STARTER_LEVELS;
-}
-
-async function main(): Promise<void> {
-  const levels = await loadLevels();
+function main(): void {
+  const levels = CAMPAIGN_LEVELS;
   let failures = 0;
+  let totalStates = 0;
+  const start = performance.now();
 
-  console.log(`Validating ${levels.length} level(s) with exact canonical BFS...`);
+  console.log(`Validating all ${levels.length} campaign levels with exact canonical BFS...`);
   for (const lvl of levels) {
-    const res = solveLevelBfs(lvl);
-    const status = res.solvable && res.errors.length === 0 ? 'PASS' : 'FAIL';
-    console.log(
-      `  [${status}] ${lvl.id} ("${lvl.title}") | minMoves=${res.minMoves} (par=${lvl.parMoves}) | states=${res.statesExplored}`,
-    );
-    if (res.errors.length > 0) {
+    const res = solveLevelBfs(lvl, 60000);
+    totalStates += res.statesExplored;
+    if (!res.solvable || res.errors.length > 0) {
       failures++;
-      for (const err of res.errors) {
-        console.error(`         -> ${err}`);
-      }
+      console.error(`  [FAIL] ${lvl.id} ("${lvl.title}"): ${res.errors.join('; ')}`);
     }
   }
 
+  const ms = (performance.now() - start).toFixed(0);
   if (failures > 0) {
-    console.error(`\nLevel validation FAILED (${failures} level(s) with errors).`);
+    console.error(`\nLevel validation FAILED (${failures}/${levels.length} levels with errors).`);
     process.exit(1);
   }
-  console.log(`\nAll ${levels.length} level(s) PASSED canonical BFS & cheese audit.`);
+  console.log(
+    `All ${levels.length} levels PASSED canonical BFS & cheese audit in ${ms} ms (${totalStates.toLocaleString()} states explored).`,
+  );
 }
 
 main();

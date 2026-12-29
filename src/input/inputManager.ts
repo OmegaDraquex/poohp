@@ -15,7 +15,7 @@ export class InputManager {
   readonly stick = new VirtualStickInput();
 
   private touchJumpEdge = false;
-  private touchGrabEdge = false;
+  private touchGrabHeld = false;
   private touchUndoEdge = false;
   private touchRewindHeld = false;
   private touchPeekDelta: -1 | 0 | 1 = 0;
@@ -35,8 +35,8 @@ export class InputManager {
     this.touchJumpEdge = true;
   }
 
-  triggerGrabToggle(): void {
-    this.touchGrabEdge = true;
+  setGrabHeld(held: boolean): void {
+    this.touchGrabHeld = held;
   }
 
   triggerUndo(): void {
@@ -68,7 +68,7 @@ export class InputManager {
       moveX,
       moveZ,
       jumpPressed: kb.jumpPressed || gp.jumpPressed || this.touchJumpEdge,
-      grabTogglePressed: kb.grabTogglePressed || gp.grabTogglePressed || this.touchGrabEdge,
+      grabHeld: kb.grabHeld || gp.grabHeld || this.touchGrabHeld,
       undoPressed: kb.undoPressed || gp.undoPressed || this.touchUndoEdge,
       rewindHeld: kb.rewindHeld || gp.rewindHeld || this.touchRewindHeld,
     };
@@ -84,7 +84,6 @@ export class InputManager {
     const restartPressed = kb.restartPressed || this.touchRestartEdge;
 
     this.touchJumpEdge = false;
-    this.touchGrabEdge = false;
     this.touchUndoEdge = false;
     this.touchPeekDelta = 0;
     this.touchRestartEdge = false;
