@@ -270,13 +270,13 @@ export class ThreeDioramaRenderer implements IRenderer {
     if (allOccupiedCells.length > 0 && this.backFrameMat) {
       const silhouette = buildPolyominoMeshes(allOccupiedCells);
       const backMesh = new THREE.Mesh(silhouette.extrudeGeo, this.backFrameMat);
-      backMesh.scale.set(1, 1, 0.22);
-      backMesh.position.set(0, 0, -0.22);
+      backMesh.scale.set(1, 1, 0.18);
+      backMesh.position.set(0, 0, -0.36);
       this.levelRoot.add(backMesh);
 
       // Bold espresso silhouette border behind the entire monument
       const backInk = new THREE.Mesh(silhouette.inkRibbonGeo, this.inkMat!);
-      backInk.position.set(0, 0, -1.005);
+      backInk.position.set(0, 0, -1.185);
       this.levelRoot.add(backInk);
     }
 
@@ -381,7 +381,8 @@ export class ThreeDioramaRenderer implements IRenderer {
   notifySimEvent(ev: SimEvent, state: GameState): void {
     const px = state.px / SUB;
     const py = state.py / SUB;
-    const pz = state.pz / SUB;
+    // Sim Z cell gz=1 starts at pz/SUB = 1.0, which maps to world Z = 0.0 (flush anchor wall plane)
+    const pz = state.pz / SUB - 1;
 
     switch (ev.type) {
       case 'Footstep':
@@ -403,7 +404,7 @@ export class ThreeDioramaRenderer implements IRenderer {
         this.particles.emitSparkleBurst(px, py, pz, 12);
         break;
       case 'Win':
-        this.particles.emitWinConfetti(state.goal[0] + 0.5, state.goal[1] + 0.4, 1.2);
+        this.particles.emitWinConfetti(state.goal[0] + 0.5, state.goal[1] + 0.4, Math.max(0.5, pz));
         break;
     }
   }
@@ -499,28 +500,31 @@ export class ThreeDioramaRenderer implements IRenderer {
     this.islandHandles?.update(meta.elapsedSec);
 
     // 2. Update Seamless Polyomino Sculptures, Bold Ink Outlines & Checkered Sunlit Tops
+    // Every block spans z_world in [-0.18, depth] so its front face sits at EXACT z_world = depth (0, 1, 2, 3),
+    // matching collision solid cells gz in [1..depth] (z_sim in [1, depth + 1) -> z_world in [0, depth)).
     for (let i = 0; i < this.groupVisuals.length; i++) {
       const gv = this.groupVisuals[i]!;
       const depth = this.getEffectiveGroupDepth(state, gv.groupIndex);
-      const visDepth = Math.max(0.18, depth);
+      const backRecess = 0.18;
 
-      gv.bodyMesh.scale.set(1, 1, visDepth);
-      // Ink ribbon was built at z = 1.006, so translate by (visDepth - 1.0) to sit flush on front face!
-      gv.inkRibbon.position.z = visDepth - 1.0;
-      gv.studsGroup.position.z = visDepth;
+      gv.bodyMesh.position.z = -backRecess;
+      gv.bodyMesh.scale.set(1, 1, depth + backRecess);
+      // Ink ribbon was built at z = 1.006, so translate by (depth - 1.0) to sit flush on exact front face!
+      gv.inkRibbon.position.z = depth - 1.0;
+      gv.studsGroup.position.z = depth;
 
       const isGrabbed = state.grabbedGroupIndex === gv.groupIndex;
       gv.grabRim.visible = isGrabbed;
       if (isGrabbed && this.grabRimMat) {
-        gv.grabRim.position.z = visDepth - 1.0;
+        gv.grabRim.position.z = depth - 1.0;
         this.grabRimMat.opacity = 0.78 + Math.sin(meta.elapsedSec * 9) * 0.2;
       }
 
       for (const tl of gv.topLedges) {
-        if (depth > 0.08) {
+        if (depth > 0.05) {
           tl.mesh.visible = true;
-          tl.mesh.position.set(tl.cellX + 0.5, tl.cellY + 1.004, visDepth / 2);
-          tl.mesh.scale.set(1, 1, Math.max(0.1, visDepth - 0.03));
+          tl.mesh.position.set(tl.cellX + 0.5, tl.cellY + 1.004, depth / 2);
+          tl.mesh.scale.set(1, 1, Math.max(0.05, depth));
           tl.tex.repeat.set(1, Math.max(1, Math.round(depth)));
         } else {
           tl.mesh.visible = false;
@@ -539,24 +543,28 @@ export class ThreeDioramaRenderer implements IRenderer {
       vis.handlePivot.rotation.z = pressed ? -0.68 : 0.45;
     }
 
-    // 4. Update Chubby Frog/Sprout Mascot
+    // 4. Update Chubby Frog/Sprout Mascot (z_world = z_sim - 1.0 aligns 1:1 with blocks & floor pavers)
     let px = state.px / SUB;
     let py = state.py / SUB;
-    let pz = state.pz / SUB;
+    let pz = state.pz / SUB - 1;
     if (state.activeStep) {
       const p = 1 - state.activeStep.ticksRemaining / state.activeStep.totalTicks;
       const e = 1 - (1 - p) * (1 - p);
       px = (state.activeStep.startPx + (state.activeStep.endPx - state.activeStep.startPx) * e) / SUB;
       py = (state.activeStep.startPy + (state.activeStep.endPy - state.activeStep.startPy) * e) / SUB;
-      pz = (state.activeStep.startPz + (state.activeStep.endPz - state.activeStep.startPz) * e) / SUB;
+      pz = (state.activeStep.startPz + (state.activeStep.endPz - state.activeStep.startPz) * e) / SUB - 1;
     }
     this.mascot.update(state, px, py, pz, meta.elapsedSec, dtSec);
 
     // 5. Update Glowing Kiln-Lantern & Orbiting Golden Fireflies
     const [gx, gy] = state.goal;
     const goalBelowGi = gy > 0 ? (state.wallGroups[(gy - 1) * state.width + gx] ?? -1) : -1;
-    const goalZ = goalBelowGi >= 0 ? Math.max(1.0, this.getEffectiveGroupDepth(state, goalBelowGi)) - 0.5 : 0.85;
-    this.lanternRoot.position.set(gx + 0.5, gy + 0.14, Math.max(0.55, goalZ));
+    const goalZ = goalBelowGi >= 0 ? Math.max(0.5, this.getEffectiveGroupDepth(state, goalBelowGi) - 0.5) : 0.5;
+    this.lanternRoot.position.set(
+      gx + 0.5,
+      gy + 0.14,
+      goalZ,
+    );
     this.lanternPivot.rotation.z = Math.sin(meta.elapsedSec * 2.4) * 0.08;
     this.lanternPivot.rotation.y = meta.elapsedSec * 0.65;
 

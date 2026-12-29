@@ -226,12 +226,12 @@ export function buildSkyIslandDiorama(levelWidth: number, levelHeight: number): 
     clouds.push({ mesh: cl, baseX: x, speed: 0.18 + idx * 0.04, phase: idx * 1.3 });
   });
 
-  // 3. Playable Sunlit Sandstone Checkered Courtyard Floor (z = 0..FLOOR_MAX_Z)
+  // 3. Playable Sunlit Sandstone Checkered Courtyard Floor (exact z_world in [0..FLOOR_MAX_Z] matching gz=1..4)
   const paverTex = createCourtyardPaverTexture();
   paverTex.repeat.set(levelWidth, FLOOR_MAX_Z);
   disposables.push(paverTex);
 
-  const floorGeo = new THREE.BoxGeometry(levelWidth + 0.16, 0.36, FLOOR_MAX_Z + 0.16);
+  const floorGeo = new THREE.BoxGeometry(levelWidth, 0.36, FLOOR_MAX_Z);
   const floorMat = new THREE.MeshLambertMaterial({ map: paverTex });
   const floorMesh = new THREE.Mesh(floorGeo, floorMat);
   floorMesh.position.set(cx, -0.18, FLOOR_MAX_Z / 2);
