@@ -481,6 +481,13 @@ export class ThreeDioramaRenderer implements IRenderer {
       cz + Math.cos(yawRad) * Math.cos(elRad) * dist,
     );
     this.camera.lookAt(targetX, targetY, cz);
+
+    // Keep the main island 100% crisp at any portrait/landscape camera distance;
+    // apply gentle atmospheric haze ONLY to distant floating mini sky-islets & background clouds!
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = dist + 6;
+      this.scene.fog.far = dist + 36;
+    }
   }
 
   render(state: GameState, meta: RenderFrameMeta): void {
