@@ -5,15 +5,15 @@
 import * as THREE from 'three';
 import type { BiomePalette } from './themes.ts';
 
-/** Vibrant matte-glazed ceramic pigments (high contrast against moderated biome scenery). */
+/** Vibrant, joyful storybook glazed-ceramic pigments. */
 export const STORYBOOK_PALETTE = [
-  { main: '#EA5E3A', light: '#FB8666', dark: '#C14122' }, // 0: Terracotta Glaze
-  { main: '#3893E4', light: '#68B4F8', dark: '#246BAE' }, // 1: Cobalt Glaze
-  { main: '#F6C23E', light: '#FFDE78', dark: '#CF961B' }, // 2: Honey Ochre
-  { main: '#32BE95', light: '#60DBB7', dark: '#1F8E6E' }, // 3: Celadon Glaze
-  { main: '#A664D0', light: '#C890EC', dark: '#7A41A2' }, // 4: Plum Glaze
-  { main: '#F5DCB6', light: '#FFF0D8', dark: '#D6B88D' }, // 5: Bisque Clay
-  { main: '#7B8594', light: '#99A4B4', dark: '#596372' }, // 6: Fixed Carved Stone
+  { main: '#F45D3B', light: '#FF886B', dark: '#D43F20' }, // 0: Coral Terracotta
+  { main: '#2F98F7', light: '#65BCFF', dark: '#1D74CC' }, // 1: Sky Cobalt
+  { main: '#FFCB38', light: '#FFE478', dark: '#E5A616' }, // 2: Sunny Buttercup
+  { main: '#27CA90', light: '#5CE6B4', dark: '#179E6E' }, // 3: Fresh Emerald
+  { main: '#AE60E3', light: '#D190FA', dark: '#863DBB' }, // 4: Berry Orchid
+  { main: '#FADBA9', light: '#FFEFD4', dark: '#DFB67E' }, // 5: Warm Bisque
+  { main: '#828E9E', light: '#A3B0C2', dark: '#5F6A7A' }, // 6: Carved Stone
 ] as const;
 
 function seededRand(seed: number): () => number {
@@ -38,11 +38,11 @@ export function createFrontGlazeTexture(slot: number): THREE.CanvasTexture {
   ctx.fillStyle = p.main;
   ctx.fillRect(0, 0, 128, 128);
 
-  const bloom = ctx.createRadialGradient(44, 34, 6, 60, 60, 96);
+  const bloom = ctx.createRadialGradient(44, 34, 6, 60, 60, 102);
   bloom.addColorStop(0, p.light);
-  bloom.addColorStop(0.55, p.main);
+  bloom.addColorStop(0.65, p.main);
   bloom.addColorStop(1, p.dark);
-  ctx.globalAlpha = 0.72;
+  ctx.globalAlpha = 0.55;
   ctx.fillStyle = bloom;
   ctx.fillRect(0, 0, 128, 128);
   ctx.globalAlpha = 1;
@@ -115,10 +115,10 @@ export function createCheckeredTopTexture(variant: 'sage' | 'butter' | 'sand'): 
 
   const tones =
     variant === 'sage'
-      ? ['#A4DF86', '#83C76B']
+      ? ['#A8EC72', '#82D454']
       : variant === 'butter'
-        ? ['#FDE484', '#EBC454']
-        : ['#F6E6C9', '#E4CCAA'];
+        ? ['#FFE978', '#F5CA3D']
+        : ['#FDEAC8', '#ECD0A2'];
 
   const half = 64;
   for (let row = 0; row < 2; row++) {

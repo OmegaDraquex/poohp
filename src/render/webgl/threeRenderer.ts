@@ -46,9 +46,9 @@ export class ThreeDioramaRenderer implements IRenderer {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(24, 16 / 9, 0.2, 180);
 
-  private hemiLight = new THREE.HemisphereLight('#FFFBF0', '#7B93AC', 1.05);
-  private sunLight = new THREE.DirectionalLight('#FFF2D6', 1.25);
-  private rimLight = new THREE.DirectionalLight('#FFE5B4', 0.42);
+  private hemiLight = new THREE.HemisphereLight('#FFFDF5', '#9AB4CC', 1.68);
+  private sunLight = new THREE.DirectionalLight('#FFF6DF', 1.85);
+  private rimLight = new THREE.DirectionalLight('#FFEAB8', 0.58);
 
   private levelRoot = new THREE.Group();
   private islandHandles: AnimatedIslandHandles | null = null;
@@ -242,7 +242,7 @@ export class ThreeDioramaRenderer implements IRenderer {
     this.sunLight.color.set(theme.sunColor);
     this.sunLight.intensity = theme.sunIntensity;
     this.sunLight.target.position.set(level.width / 2, level.height / 2, 1);
-    this.sunLight.position.set(level.width / 2 + 7, level.height + 13, 11);
+    this.sunLight.position.set(level.width / 2 + 6, level.height + 11, 15);
     this.rimLight.color.set(theme.rimColor);
 
     // 1. Handcrafted Tapered Asymmetric Floating Island for active Biome
