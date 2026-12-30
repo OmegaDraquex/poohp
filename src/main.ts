@@ -264,6 +264,10 @@ async function bootstrap(): Promise<void> {
             audio.play('switch', 0.9);
             haptics.trigger('switchActivated');
             break;
+          case 'WarpUsed':
+            audio.play('warp', 0.88);
+            haptics.trigger('switchActivated');
+            break;
           case 'Win': {
             audio.play('win', 0.95);
             haptics.trigger('win');

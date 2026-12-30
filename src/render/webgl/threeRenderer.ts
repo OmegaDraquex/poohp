@@ -41,6 +41,12 @@ interface SwitchVisual {
   readonly handlePivot: THREE.Group;
 }
 
+interface WarpArchVisual {
+  readonly cell: readonly [number, number];
+  readonly group: THREE.Group;
+  readonly core: THREE.Mesh;
+}
+
 export class ThreeDioramaRenderer implements IRenderer {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene = new THREE.Scene();
@@ -55,6 +61,7 @@ export class ThreeDioramaRenderer implements IRenderer {
   private goalPedestal: GoalPedestalHandles | null = null;
   private groupVisuals: GroupVisual[] = [];
   private switchVisuals = new Map<string, SwitchVisual>();
+  private warpVisuals: WarpArchVisual[] = [];
 
   private frontMats: THREE.MeshLambertMaterial[] = [];
   private sideMats: THREE.MeshLambertMaterial[] = [];
@@ -222,6 +229,7 @@ export class ThreeDioramaRenderer implements IRenderer {
     this.goalPedestal?.dispose();
     this.goalPedestal = null;
     this.switchVisuals.clear();
+    this.warpVisuals = [];
     this.levelRoot.clear();
   }
 
@@ -365,6 +373,69 @@ export class ThreeDioramaRenderer implements IRenderer {
       this.levelRoot.add(pad);
       this.switchVisuals.set(sw.id, { pad, handlePivot });
     }
+
+    // 7. Paired Conduit Arches (Warps) mounted directly on their host block's front face
+    const warps = level.warps ?? [];
+    if (warps.length > 0) {
+      const frameMat = new THREE.MeshLambertMaterial({ color: '#EAE1D2' });
+      const lipMat = new THREE.MeshLambertMaterial({ color: '#C8BEB0' });
+      const archInk = new THREE.MeshBasicMaterial({ color: '#2B2533', side: THREE.BackSide });
+      const pairColors = [
+        { core: '#FFBE3B', rim: '#FFE88A' }, // Pair 0: Amber Gold
+        { core: '#B66BFF', rim: '#E4C2FF' }, // Pair 1: Mystic Violet
+      ] as const;
+
+      const buildArch = (cell: readonly [number, number], pairIndex: 0 | 1): WarpArchVisual => {
+        const pal = pairColors[pairIndex] ?? pairColors[0];
+        const g = new THREE.Group();
+
+        // Twin stone pillars + rounded top arch crown
+        const pillarGeo = new THREE.BoxGeometry(0.14, 0.52, 0.16);
+        for (const sx of [-0.28, 0.28]) {
+          const p = new THREE.Mesh(pillarGeo, frameMat);
+          p.position.set(sx, 0.28, 0.04);
+          g.add(p);
+          const pOut = new THREE.Mesh(pillarGeo, archInk);
+          pOut.position.copy(p.position);
+          pOut.scale.set(1.22, 1.08, 1.18);
+          g.add(pOut);
+        }
+
+        const crownGeo = new THREE.TorusGeometry(0.28, 0.08, 7, 14, Math.PI);
+        const crown = new THREE.Mesh(crownGeo, frameMat);
+        crown.position.set(0, 0.52, 0.04);
+        g.add(crown);
+        const crownOut = new THREE.Mesh(crownGeo, archInk);
+        crownOut.position.copy(crown.position);
+        crownOut.scale.set(1.12, 1.12, 1.25);
+        g.add(crownOut);
+
+        // Glowing portal core inside the arch
+        const coreMat = new THREE.MeshBasicMaterial({ color: pal.core });
+        const core = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.66), coreMat);
+        core.position.set(0, 0.40, 0.055);
+        g.add(core);
+
+        const innerMat = new THREE.MeshBasicMaterial({ color: pal.rim });
+        const inner = new THREE.Mesh(new THREE.CircleGeometry(0.16, 12), innerMat);
+        inner.position.set(0, 0.44, 0.068);
+        g.add(inner);
+
+        // Built-in projecting stone exit lip at the threshold so the player visually sees safe footing
+        const lipGeo = new THREE.BoxGeometry(0.76, 0.1, 0.42);
+        const lip = new THREE.Mesh(lipGeo, lipMat);
+        lip.position.set(0, 0.04, 0.22);
+        g.add(lip);
+
+        this.levelRoot.add(g);
+        return { cell, group: g, core };
+      };
+
+      for (const w of warps) {
+        this.warpVisuals.push(buildArch(w.cellA, w.pairIndex));
+        this.warpVisuals.push(buildArch(w.cellB, w.pairIndex));
+      }
+    }
   }
 
   notifyPullComplete(groupIndex: number): void {
@@ -395,6 +466,9 @@ export class ThreeDioramaRenderer implements IRenderer {
         break;
       case 'SwitchActivated':
         this.particles.emitSparkleBurst(px, py, pz, 12);
+        break;
+      case 'WarpUsed':
+        this.particles.emitSparkleBurst(px, py + 0.4, pz, 16);
         break;
       case 'Win':
         this.particles.emitWinConfetti(state.goal[0] + 0.5, state.goal[1] + 0.4, Math.max(0.5, pz));
@@ -445,9 +519,10 @@ export class ThreeDioramaRenderer implements IRenderer {
     const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
     const tanHalfFov = Math.tan(fovRad / 2);
 
-    // Generous breathing room so left/right island trees & waterfalls never clip on narrow portrait screens
-    const fitH = Math.min(h + 4.2, 13.0);
-    const fitW = Math.min(w + 5.8, 15.6);
+    // Generous breathing room so left/right island trees & waterfalls never clip,
+    // while supporting sprawling 10x9–12x10 architectural murals cleanly
+    const fitH = Math.min(h + 3.8, 14.8);
+    const fitW = Math.min(w + 5.2, 18.0);
     const fracH = safeH / this.viewportH;
     const fracW = safeW / this.viewportW;
 
@@ -537,6 +612,15 @@ export class ThreeDioramaRenderer implements IRenderer {
       const pressed = state.activatedSwitches.has(sw.id);
       vis.pad.position.set(sw.cell[0] + 0.5, sw.cell[1] + 1.04, Math.max(0.5, d - 0.5));
       vis.handlePivot.rotation.z = pressed ? -0.68 : 0.45;
+    }
+
+    // 3b. Update Paired Conduit Arches synced to their host block's live depth
+    for (const wv of this.warpVisuals) {
+      const gi = state.wallGroups[wv.cell[1] * state.width + wv.cell[0]] ?? -1;
+      const d = gi >= 0 ? this.getEffectiveGroupDepth(state, gi) : 0;
+      wv.group.position.set(wv.cell[0] + 0.5, wv.cell[1], d);
+      const pulse = 0.92 + Math.sin(meta.elapsedSec * 4.5) * 0.08;
+      wv.core.scale.set(pulse, 1, 1);
     }
 
     // 4. Update Grounded Goal Pedestal — seated FLUSH at y = goalY directly on top of the goal block!

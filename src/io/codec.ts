@@ -3,7 +3,7 @@
 // Mode 1: Raw nibbles + native CompressionStream('deflate-raw')
 
 import { FIXED_GROUP_ID, MAX_MOVABLE_GROUPS } from '../core/constants.ts';
-import type { DepthLayer, LevelData, SwitchSpec } from '../core/types.ts';
+import type { DepthLayer, LevelData, SwitchSpec, WarpSpec } from '../core/types.ts';
 
 export const CODEC_MAGIC = 0xb5;
 export const CODEC_VERSION = 0x01;
@@ -201,6 +201,7 @@ export async function encodeLevelToBlueprint(
 
   let flags = 0;
   if (useDeflate) flags |= FLAG_DEFLATE_RAW;
+  if ((level.warps?.length ?? 0) > 0) flags |= FLAG_V11_WARPS;
   if (level.switches.length > 0) flags |= FLAG_HAS_SWITCHES;
   const parU16 = level.parMoves > 255;
   if (parU16) flags |= FLAG_PAR_U16;
@@ -248,6 +249,17 @@ export async function encodeLevelToBlueprint(
     }
   }
 
+  // Optional Paired Conduit Arches (3 B each)
+  const warps = level.warps ?? [];
+  if (warps.length > 0) {
+    bytes.push(warps.length & 0xff);
+    for (const w of warps) {
+      bytes.push(((w.cellA[0] & 0x0f) << 4) | (w.cellA[1] & 0x0f));
+      bytes.push(((w.cellB[0] & 0x0f) << 4) | (w.cellB[1] & 0x0f));
+      bytes.push(w.pairIndex & 0x03);
+    }
+  }
+
   for (let i = 0; i < gridPayload.length; i++) {
     bytes.push(gridPayload[i]!);
   }
@@ -290,11 +302,6 @@ export async function decodeBlueprintToLevel(
   }
 
   const flags = body[off++]!;
-  if ((flags & FLAG_V11_WARPS) !== 0) {
-    throw new UnsupportedLevelFeatureError(
-      'This Blueprint Code uses v1.1 Conduit Arches, which are not supported in v1.0.',
-    );
-  }
 
   const width = body[off++]!;
   const height = body[off++]!;
@@ -360,6 +367,22 @@ export async function decodeBlueprintToLevel(
     }
   }
 
+  const warps: WarpSpec[] = [];
+  if ((flags & FLAG_V11_WARPS) !== 0) {
+    const warpCount = body[off++]!;
+    for (let i = 0; i < warpCount; i++) {
+      const b0 = body[off++]!;
+      const b1 = body[off++]!;
+      const b2 = body[off++]!;
+      warps.push({
+        id: `wp_${i}`,
+        pairIndex: (b2 & 0x01) as 0 | 1,
+        cellA: [(b0 >> 4) & 0x0f, b0 & 0x0f],
+        cellB: [(b1 >> 4) & 0x0f, b1 & 0x0f],
+      });
+    }
+  }
+
   const gridBytes = body.subarray(off);
   const cellCount = width * height;
   let nibbles: Uint8Array;
@@ -397,5 +420,6 @@ export async function decodeBlueprintToLevel(
     goal: [goalX, goalY],
     groups,
     switches,
+    warps,
   };
 }

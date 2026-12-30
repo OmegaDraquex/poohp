@@ -46,6 +46,13 @@ export interface SwitchSpec {
   readonly targetDepth: DepthLayer; // v1.0: 3 only
 }
 
+export interface WarpSpec {
+  readonly id: string;
+  readonly pairIndex: 0 | 1; // 0 = Amber Gold, 1 = Mystic Violet
+  readonly cellA: readonly [number, number]; // [x, y] of block hosting Conduit Arch A
+  readonly cellB: readonly [number, number]; // [x, y] of block hosting Conduit Arch B
+}
+
 export interface LevelData {
   readonly id: string;
   readonly title: string;
@@ -65,6 +72,7 @@ export interface LevelData {
     readonly maxDepth: DepthLayer;
   }>;
   readonly switches: ReadonlyArray<SwitchSpec>;
+  readonly warps?: ReadonlyArray<WarpSpec>;
 }
 
 export interface ActiveStepAnim {
@@ -114,6 +122,7 @@ export type SimEvent =
   | { readonly type: 'PushComplete'; readonly groupId: number; readonly newDepth: DepthLayer }
   | { readonly type: 'BlockedBump' }
   | { readonly type: 'SwitchActivated'; readonly switchId: string; readonly targetGroupId: number }
+  | { readonly type: 'WarpUsed'; readonly pairIndex: 0 | 1; readonly toCell: readonly [number, number, number] }
   | { readonly type: 'Win'; readonly moveCount: number; readonly parMoves: number };
 
 export interface GameState {
@@ -128,8 +137,10 @@ export interface GameState {
   readonly wallGroups: Int8Array;
   readonly groups: BlockGroup[];
   readonly switches: ReadonlyArray<SwitchSpec>;
+  readonly warps: ReadonlyArray<WarpSpec>;
   activatedSwitches: Set<string>;
   virtualSupports: Vec3i[];
+  warpCooldownTicks: number;
 
   tick: number;
   moveCount: number;

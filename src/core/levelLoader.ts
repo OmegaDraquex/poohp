@@ -1,7 +1,7 @@
 // Pure headless ASCII level loader — ZERO DOM, Three.js, or Capacitor imports.
 
 import { FIXED_GROUP_ID, MAX_MOVABLE_GROUPS, MAX_PULL_DEPTH } from './constants.ts';
-import type { DepthLayer, LevelData, SwitchSpec } from './types.ts';
+import type { DepthLayer, LevelData, SwitchSpec, WarpSpec } from './types.ts';
 
 export interface AsciiLevelSpec {
   readonly id: string;
@@ -16,6 +16,7 @@ export interface AsciiLevelSpec {
   /** Optional color overrides (0..5) keyed by group id. */
   readonly colors?: Readonly<Record<number, number>>;
   readonly switches?: ReadonlyArray<SwitchSpec>;
+  readonly warps?: ReadonlyArray<WarpSpec>;
 }
 
 function charToGroupId(ch: string): number | null {
@@ -129,5 +130,6 @@ export function parseAsciiLevel(spec: AsciiLevelSpec): LevelData {
     goal: detectedGoal,
     groups,
     switches: spec.switches ?? [],
+    warps: spec.warps ?? [],
   };
 }

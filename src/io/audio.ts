@@ -14,6 +14,7 @@ export type SfxKind =
   | 'blocked'
   | 'rewind'
   | 'switch'
+  | 'warp'
   | 'win';
 
 const SAMPLE_RATE = 44100;
@@ -201,6 +202,7 @@ export class ProceduralAudioEngine {
     add('blocked', synthSweepThud(145, 88, 0.22, 18, 700, 0.46)); // Muted wooden thunk
     add('rewind', synthWoodyNote(440, 0.07, 0.3));
     add('switch', synthWoodyNote(523.25, 0.28, 0.52));
+    add('warp', synthSweepThud(392, 784, 0.22, 12, 2600, 0.48));
     add('win', synthClearCadence());
   }
 

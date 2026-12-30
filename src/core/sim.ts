@@ -63,8 +63,10 @@ export function createInitialState(level: LevelData): GameState {
     wallGroups,
     groups,
     switches: level.switches,
+    warps: level.warps ?? [],
     activatedSwitches: new Set<string>(),
     virtualSupports: [],
+    warpCooldownTicks: 0,
     tick: 0,
     moveCount: 0,
     px: sx * SUB + HALF_SUB,
@@ -194,6 +196,84 @@ function checkSwitches(state: GameState, events: SimEvent[]): void {
   }
 }
 
+function tryTriggerWarp(
+  state: GameState,
+  input: InputFrame,
+  events: SimEvent[],
+): boolean {
+  if (
+    state.warps.length === 0 ||
+    !state.grounded ||
+    state.warpCooldownTicks > 0 ||
+    input.grabHeld ||
+    input.moveZ >= 0
+  ) {
+    return false;
+  }
+
+  const gx = Math.floor(state.px / SUB);
+  const gy = Math.floor(state.py / SUB);
+  const gz = Math.floor(state.pz / SUB);
+
+  for (const w of state.warps) {
+    let destCell: readonly [number, number] | null = null;
+    let srcCell: readonly [number, number] | null = null;
+    if (w.cellA[0] === gx && w.cellA[1] === gy) {
+      srcCell = w.cellA;
+      destCell = w.cellB;
+    } else if (w.cellB[0] === gx && w.cellB[1] === gy) {
+      srcCell = w.cellB;
+      destCell = w.cellA;
+    }
+    if (!srcCell || !destCell) continue;
+
+    const srcGi = getWallGroupIndex(state, srcCell[0], srcCell[1]);
+    const srcDepth = srcGi >= 0 ? state.groups[srcGi]!.depth : 0;
+    const expectedSrcZ = Math.min(FLOOR_MAX_Z, srcDepth + 1);
+    if (gz !== expectedSrcZ) continue;
+
+    const destGi = getWallGroupIndex(state, destCell[0], destCell[1]);
+    const destDepth = destGi >= 0 ? state.groups[destGi]!.depth : 0;
+    const destZ = Math.min(FLOOR_MAX_Z, destDepth + 1);
+    if (isSolidCell(state, destCell[0], destCell[1], destZ)) continue;
+
+    // Teleport atomically and register a built-in exit lip virtualSupport if needed
+    state.virtualSupports = [];
+    if (destCell[1] > 0 && !isSolidCell(state, destCell[0], destCell[1] - 1, destZ)) {
+      state.virtualSupports.push({ x: destCell[0], y: destCell[1] - 1, z: destZ });
+    }
+    state.px = destCell[0] * SUB + HALF_SUB;
+    state.py = destCell[1] * SUB;
+    state.pz = destZ * SUB + HALF_SUB;
+    state.vy = 0;
+    state.grounded = true;
+    state.facingX = 0;
+    state.facingZ = 1; // Emerge facing outward from the paired arch
+    state.fsm = 'Idle';
+    state.warpCooldownTicks = 24;
+    state.moveCount++;
+    state.geometryChangedThisTick = true;
+    events.push({
+      type: 'WarpUsed',
+      pairIndex: w.pairIndex,
+      toCell: [destCell[0], destCell[1], destZ],
+    });
+    return true;
+  }
+
+  return false;
+}
+
+function pruneStaleVirtualSupports(state: GameState): void {
+  if (state.virtualSupports.length === 0) return;
+  const gx = Math.floor(state.px / SUB);
+  const gyBelow = Math.floor(state.py / SUB) - 1;
+  const gz = Math.floor(state.pz / SUB);
+  state.virtualSupports = state.virtualSupports.filter(
+    (vs) => vs.x === gx && vs.y === gyBelow && vs.z === gz,
+  );
+}
+
 function launchJump(state: GameState, events: SimEvent[]): void {
   state.vy = V0_JUMP_SUB;
   state.grounded = false;
@@ -310,6 +390,7 @@ export function stepSimulation(state: GameState, input: InputFrame): SimEvent[] 
 
   if (state.grabDebounceTicks > 0) state.grabDebounceTicks--;
   if (state.footstepCooldown > 0) state.footstepCooldown--;
+  if (state.warpCooldownTicks > 0) state.warpCooldownTicks--;
   if (!input.grabHeld) state.grabReleaseRequired = false;
 
   // 1. Active fixed-tick step animations (PullStep / PushStep / SideStep)
@@ -449,6 +530,13 @@ export function stepSimulation(state: GameState, input: InputFrame): SimEvent[] 
     }
   }
 
+  // Check Conduit Arch (Warp) entry when pressing Up into a glowing portal arch
+  if (tryTriggerWarp(state, input, events)) {
+    checkSwitches(state, events);
+    checkWinCondition(state, events);
+    return events;
+  }
+
   // Jump execution (grounded or coyote)
   if (state.jumpBufferTicks > 0 && (state.grounded || state.coyoteTicks > 0)) {
     launchJump(state, events);
@@ -527,6 +615,7 @@ export function stepSimulation(state: GameState, input: InputFrame): SimEvent[] 
     }
   }
 
+  pruneStaleVirtualSupports(state);
   checkSwitches(state, events);
   checkWinCondition(state, events);
   return events;

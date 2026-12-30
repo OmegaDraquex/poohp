@@ -1,5 +1,5 @@
 import { parseAsciiLevel } from '../core/levelLoader.ts';
-import type { BiomeId, DepthLayer, LevelData, SwitchSpec } from '../core/types.ts';
+import type { BiomeId, DepthLayer, LevelData, SwitchSpec, WarpSpec } from '../core/types.ts';
 import { PACKED_LEVEL_BANK, type PackedLevelTuple } from './levelBank.ts';
 
 export const BIOME_ORDER: readonly BiomeId[] = ['default', 'beach', 'cherry', 'winter', 'halloween'];
@@ -16,7 +16,7 @@ export const CAMPAIGN_CHAPTERS: ReadonlyArray<ChapterMeta> = [
   { id: 'beach', label: 'Beach', startIndex: 50, count: 50 },
   { id: 'cherry', label: 'Sakura', startIndex: 100, count: 50 },
   { id: 'winter', label: 'Winter', startIndex: 150, count: 50 },
-  { id: 'halloween', label: 'Spooky', startIndex: 200, count: 50 },
+  { id: 'halloween', label: 'Master ★', startIndex: 200, count: 50 },
 ];
 
 function rleDecodeGrid(rle: string, width: number, height: number): string[] {
@@ -41,7 +41,7 @@ function rleDecodeGrid(rle: string, width: number, height: number): string[] {
 }
 
 export function decodePackedLevel(index: number, tuple: PackedLevelTuple): LevelData {
-  const [title, themeIdx, w, h, sx, gx, gy, par, gridRle, fixedDepth, swStr] = tuple;
+  const [title, themeIdx, w, h, sx, gx, gy, par, gridRle, fixedDepth, swStr, wpStr] = tuple;
   const grid = rleDecodeGrid(gridRle, w, h);
 
   const switches: SwitchSpec[] = [];
@@ -57,6 +57,25 @@ export function decodePackedLevel(index: number, tuple: PackedLevelTuple): Level
     });
   }
 
+  const warps: WarpSpec[] = [];
+  if (wpStr && wpStr.length > 0) {
+    wpStr.split(';').forEach((part, idx) => {
+      const [ax, ay, bx, by, pair] = part.split(',').map(Number) as [
+        number,
+        number,
+        number,
+        number,
+        number,
+      ];
+      warps.push({
+        id: `wp_${idx}`,
+        pairIndex: (pair & 1) as 0 | 1,
+        cellA: [ax, ay],
+        cellB: [bx, by],
+      });
+    });
+  }
+
   const parsed = parseAsciiLevel({
     id: `lvl_${String(index + 1).padStart(3, '0')}`,
     title,
@@ -65,6 +84,7 @@ export function decodePackedLevel(index: number, tuple: PackedLevelTuple): Level
     goal: [gx, gy],
     initialDepths: fixedDepth > 0 ? { 15: fixedDepth as DepthLayer } : undefined,
     switches,
+    warps,
     grid,
   });
 

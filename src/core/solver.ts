@@ -1,7 +1,7 @@
 // Pure headless canonical BFS solver + cheese-audit validator — ZERO DOM, Three.js, or Capacitor imports.
 
 import { FLOOR_MAX_Z, MAX_MOVABLE_GROUPS, MAX_PULL_DEPTH } from './constants.ts';
-import type { DepthLayer, LevelData } from './types.ts';
+import type { DepthLayer, LevelData, WarpSpec } from './types.ts';
 
 export interface SolverAction {
   readonly kind: 'pull' | 'push' | 'side-pull' | 'side-push' | 'switch';
@@ -15,7 +15,11 @@ export interface SolveResult {
   readonly minMoves: number;
   readonly solution: ReadonlyArray<SolverAction>;
   readonly statesExplored: number;
+  readonly pushCount: number;
+  readonly sidePullCount: number;
+  readonly switchCount: number;
   readonly switchBypassCheese: boolean;
+  readonly warpBypassCheese: boolean;
   readonly errors: ReadonlyArray<string>;
 }
 
@@ -82,13 +86,26 @@ function computeReachableCells(
   startX: number,
   startY: number,
   startZ: number,
+  warps: ReadonlyArray<WarpSpec> = [],
 ): { visited: Uint8Array; cells: Array<readonly [number, number, number]>; minCellKey: number } {
   const hPlus = grid.height + 1;
   const total = grid.width * hPlus * (FLOOR_MAX_Z + 1);
   const visited = new Uint8Array(total);
   const cells: Array<readonly [number, number, number]> = [];
 
-  if (!isStandable(grid, depths, startX, startY, startZ)) {
+  // Allow starting on a warp exit lip even if no block sits underneath it
+  const startIsWarpExit = warps.some((w) => {
+    for (const c of [w.cellA, w.cellB]) {
+      if (c[0] === startX && c[1] === startY) {
+        const gi = grid.wallGroupIdx[c[1] * grid.width + c[0]]!;
+        const d = gi >= 0 ? depths[gi]! : 0;
+        if (startZ === Math.min(FLOOR_MAX_Z, d + 1)) return true;
+      }
+    }
+    return false;
+  });
+
+  if (!startIsWarpExit && !isStandable(grid, depths, startX, startY, startZ)) {
     // Drop straight down if spawned/ejected in air
     let sy = startY;
     while (sy > 0 && !isSolid(grid, depths, startX, sy - 1, startZ)) sy--;
@@ -117,14 +134,42 @@ function computeReachableCells(
     const curKey = cellIndex(x, y, z, grid.width, hPlus);
     if (curKey < minCellKey) minCellKey = curKey;
 
-    const enqueue = (nx: number, ny: number, nz: number): void => {
+    const enqueue = (nx: number, ny: number, nz: number, allowExitLip = false): void => {
       if (nx < 0 || nx >= grid.width || ny < 0 || ny > grid.height || nz < 1 || nz > FLOOR_MAX_Z) return;
       const idx = cellIndex(nx, ny, nz, grid.width, hPlus);
       if (visited[idx]) return;
-      if (!isStandable(grid, depths, nx, ny, nz)) return;
+      if (allowExitLip) {
+        if (isSolid(grid, depths, nx, ny, nz)) return;
+      } else if (!isStandable(grid, depths, nx, ny, nz)) {
+        return;
+      }
       visited[idx] = 1;
       queue.push(nx, ny, nz);
     };
+
+    // 0. Paired Conduit Arch (Warp) traversal with built-in exit lip support
+    if (warps.length > 0 && y < grid.height) {
+      for (let wi = 0; wi < warps.length; wi++) {
+        const w = warps[wi]!;
+        let src: readonly [number, number] | null = null;
+        let dst: readonly [number, number] | null = null;
+        if (w.cellA[0] === x && w.cellA[1] === y) {
+          src = w.cellA;
+          dst = w.cellB;
+        } else if (w.cellB[0] === x && w.cellB[1] === y) {
+          src = w.cellB;
+          dst = w.cellA;
+        }
+        if (!src || !dst) continue;
+        const srcGi = grid.wallGroupIdx[src[1] * grid.width + src[0]]!;
+        const srcD = srcGi >= 0 ? depths[srcGi]! : 0;
+        if (z !== Math.min(FLOOR_MAX_Z, srcD + 1)) continue;
+        const dstGi = grid.wallGroupIdx[dst[1] * grid.width + dst[0]]!;
+        const dstD = dstGi >= 0 ? depths[dstGi]! : 0;
+        const dstZ = Math.min(FLOOR_MAX_Z, dstD + 1);
+        enqueue(dst[0], dst[1], dstZ, true);
+      }
+    }
 
     for (const [dx, dz] of dirs4) {
       const nx = x + dx;
@@ -207,7 +252,8 @@ export function solveLevelBfs(level: LevelData, maxStates = 80000): SolveResult 
     moves: number;
   }
 
-  const startReach = computeReachableCells(grid, initDepths, sx, sy, sz);
+  const warps = level.warps ?? [];
+  const startReach = computeReachableCells(grid, initDepths, sx, sy, sz, warps);
   const visitedStates = new Set<string>();
   const nodes: Node[] = [
     {
@@ -243,7 +289,7 @@ export function solveLevelBfs(level: LevelData, maxStates = 80000): SolveResult 
     const reach =
       nodeIdx === 0
         ? startReach
-        : computeReachableCells(grid, node.depths, node.px, node.py, node.pz);
+        : computeReachableCells(grid, node.depths, node.px, node.py, node.pz, warps);
 
     // Check goal reached
     for (const [cx, cy] of reach.cells) {
@@ -272,7 +318,7 @@ export function solveLevelBfs(level: LevelData, maxStates = 80000): SolveResult 
       if (isSolid(grid, nextDepths, nx, ny, nz)) {
         nz = Math.min(FLOOR_MAX_Z, sw.targetDepth + 1);
       }
-      const nextReach = computeReachableCells(grid, nextDepths, nx, ny, nz);
+      const nextReach = computeReachableCells(grid, nextDepths, nx, ny, nz, warps);
       const key = encodeStateKey(nextDepths, nextMask, nextReach.minCellKey);
       if (!visitedStates.has(key)) {
         visitedStates.add(key);
@@ -325,7 +371,7 @@ export function solveLevelBfs(level: LevelData, maxStates = 80000): SolveResult 
         ) {
           const nextDepths = new Uint8Array(node.depths);
           nextDepths[frontGi] = curD + 1;
-          const nextReach = computeReachableCells(grid, nextDepths, cx, cy, cz + 1);
+          const nextReach = computeReachableCells(grid, nextDepths, cx, cy, cz + 1, warps);
           const key = encodeStateKey(nextDepths, node.swMask, nextReach.minCellKey);
           if (!visitedStates.has(key)) {
             visitedStates.add(key);
@@ -356,7 +402,7 @@ export function solveLevelBfs(level: LevelData, maxStates = 80000): SolveResult 
           const nextDepths = new Uint8Array(node.depths);
           nextDepths[frontGi] = curD - 1;
           if (!isSolid(grid, nextDepths, cx, cy, cz - 1)) {
-            const nextReach = computeReachableCells(grid, nextDepths, cx, cy, cz - 1);
+            const nextReach = computeReachableCells(grid, nextDepths, cx, cy, cz - 1, warps);
             const key = encodeStateKey(nextDepths, node.swMask, nextReach.minCellKey);
             if (!visitedStates.has(key)) {
               visitedStates.add(key);
@@ -398,7 +444,7 @@ export function solveLevelBfs(level: LevelData, maxStates = 80000): SolveResult 
         if (curD < grid.maxDepths[sideGi]! && curD < MAX_PULL_DEPTH) {
           const nextDepths = new Uint8Array(node.depths);
           nextDepths[sideGi] = curD + 1;
-          const nextReach = computeReachableCells(grid, nextDepths, cx, cy, cz);
+          const nextReach = computeReachableCells(grid, nextDepths, cx, cy, cz, warps);
           const key = encodeStateKey(nextDepths, node.swMask, nextReach.minCellKey);
           if (!visitedStates.has(key)) {
             visitedStates.add(key);
@@ -423,7 +469,7 @@ export function solveLevelBfs(level: LevelData, maxStates = 80000): SolveResult 
         if (curD > grid.minDepths[sideGi]! && curD > 0 && cz <= curD) {
           const nextDepths = new Uint8Array(node.depths);
           nextDepths[sideGi] = curD - 1;
-          const nextReach = computeReachableCells(grid, nextDepths, cx, cy, cz);
+          const nextReach = computeReachableCells(grid, nextDepths, cx, cy, cz, warps);
           const key = encodeStateKey(nextDepths, node.swMask, nextReach.minCellKey);
           if (!visitedStates.has(key)) {
             visitedStates.add(key);
@@ -455,21 +501,39 @@ export function solveLevelBfs(level: LevelData, maxStates = 80000): SolveResult 
       minMoves: -1,
       solution: [],
       statesExplored: nodes.length,
+      pushCount: 0,
+      sidePullCount: 0,
+      switchCount: 0,
       switchBypassCheese: false,
+      warpBypassCheese: false,
       errors,
     };
   }
 
   const solution = reconstruct(solvedNodeIdx);
   const minMoves = solution.length;
+  const pushCount = solution.filter((a) => a.kind === 'push' || a.kind === 'side-push').length;
+  const sidePullCount = solution.filter((a) => a.kind === 'side-pull' || a.kind === 'side-push').length;
+  const switchCount = solution.filter((a) => a.kind === 'switch').length;
+
   if (minMoves < 3) {
     errors.push(`Level "${level.id}" failed cheese audit: minMoves (${minMoves}) < 3.`);
   }
 
-  const usedSwitch = solution.some((a) => a.kind === 'switch');
+  const usedSwitch = switchCount > 0;
   const switchBypassCheese = level.switches.length > 0 && !usedSwitch;
   if (switchBypassCheese) {
     errors.push(`Level "${level.id}" has switches that are bypassed by optimal solution (cheese).`);
+  }
+
+  // Warp-bypass cheese check: if level defines Conduit Arches, verify it is NOT solvable in <= minMoves without warps
+  let warpBypassCheese = false;
+  if (warps.length > 0) {
+    const noWarpRes = solveLevelBfs({ ...level, warps: [] }, Math.min(maxStates, 3000));
+    if (noWarpRes.solvable && noWarpRes.minMoves <= minMoves) {
+      warpBypassCheese = true;
+      errors.push(`Level "${level.id}" has Conduit Arches that are bypassed by optimal solution (cheese).`);
+    }
   }
 
   return {
@@ -477,7 +541,11 @@ export function solveLevelBfs(level: LevelData, maxStates = 80000): SolveResult 
     minMoves,
     solution,
     statesExplored: nodes.length,
+    pushCount,
+    sidePullCount,
+    switchCount,
     switchBypassCheese,
+    warpBypassCheese,
     errors,
   };
 }
